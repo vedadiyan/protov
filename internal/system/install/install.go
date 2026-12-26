@@ -12,6 +12,8 @@ import (
 	"github.com/vedadiyan/protov/internal/system/common"
 )
 
+// ProtoPath returns the directory of protov in the home directory of the user.
+// It creates the directory if needed.
 func ProtoPath() (string, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -25,6 +27,7 @@ func ProtoPath() (string, error) {
 	return protocDir, nil
 }
 
+// exportEnv adds the directory of protov to the search path of the user.
 func exportEnv(protoPath string) error {
 	if common.GetOS() == common.OS_WINDOWS {
 		err := EnsureInUserPath(protoPath)
@@ -54,6 +57,7 @@ func exportEnv(protoPath string) error {
 	return nil
 }
 
+// getReleaseFor returns the file of a release for a system.
 func getReleaseFor(assets common.Assets, os common.OS, arch common.ARCH) (common.Release, error) {
 	osAndArch, err := combineOSandArch(os, arch)
 	if err != nil {
@@ -68,6 +72,8 @@ func getReleaseFor(assets common.Assets, os common.OS, arch common.ARCH) (common
 	return "", fmt.Errorf("not found")
 }
 
+// combineOSandArch returns the name that protoc uses for a system in its
+// releases.
 func combineOSandArch(os common.OS, arch common.ARCH) (string, error) {
 	switch os {
 	case common.OS_WINDOWS:
@@ -109,6 +115,9 @@ func combineOSandArch(os common.OS, arch common.ARCH) (string, error) {
 	return "", fmt.Errorf("%s-%s is not supported", os, arch)
 }
 
+// Install downloads the include files of protoc, copies protov to its
+// directory, and installs goimports. It reports the progress to feedback, which
+// can be nil.
 func Install(feedback func(string)) error {
 	repos, err := common.LatestTag("protocolbuffers", "protobuf")
 	if err != nil {
@@ -164,6 +173,7 @@ func Install(feedback func(string)) error {
 	return nil
 }
 
+// provideFeedback calls fn with str, unless fn is nil.
 func provideFeedback(fn func(string), str string) {
 	if fn != nil {
 		fn(str)

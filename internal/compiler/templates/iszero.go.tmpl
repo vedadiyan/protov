@@ -14,24 +14,18 @@ func (x *{{.Name}}) IsZero(field *metadata.Field) bool {
 {{- end}}
 
 {{- define "IsZeroCheck"}}
-    {{- if eq .Kind 1}}
-        return {{if eq .Optional true}}*{{end}}x.{{.Name}} == false
-    {{- else if or (eq .Kind 2) (eq .Kind 3) (eq .Kind 4) (eq .Kind 5) (eq .Kind 6)}}
-        return {{if eq .Optional true}}x.{{.Name}} == nil {{else}} x.{{.Name}} == 0{{end}}
-    {{- else if or (eq .Kind 7) (eq .Kind 8) (eq .Kind 9) (eq .Kind 10) (eq .Kind 11)}}
-        return {{if eq .Optional true}}x.{{.Name}} == nil {{else}} x.{{.Name}} == 0{{end}}
-    {{- else if eq .Kind 13}}
-        return {{if eq .Optional true}}x.{{.Name}} == nil {{else}} x.{{.Name}} == 0{{end}}
-    {{- else if eq .Kind 14}}
-        return {{if eq .Optional true}}x.{{.Name}} == nil {{else}} x.{{.Name}} == 0{{end}}
-    {{- else if eq .Kind 17}}
+    {{- if .Optional}}
         return x.{{.Name}} == nil
-    {{- else if eq .Kind 21}}
-        return x.{{.Name}} == nil
-    {{- else if eq .Kind 24}}
-        return {{if eq .Optional true}}x.{{.Name}} == nil {{else}} len(x.{{.Name}}) == 0{{end}}
+    {{- else if .HasDefault}}
+        return false
+    {{- else if eq .Kind 1}}
+        return !x.{{.Name}}
+    {{- else if or (eq .Kind 17) (eq .Kind 21) (eq .Kind 24)}}
+        return len(x.{{.Name}}) == 0
     {{- else if eq .Kind 25}}
         return x.{{.Name}} == nil
+    {{- else if and (ge .Kind 2) (le .Kind 14)}}
+        return x.{{.Name}} == 0
     {{- else}}
         return true
     {{- end}}

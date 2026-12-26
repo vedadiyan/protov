@@ -6,7 +6,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
+// report collects errors and warnings of the protobuf compiler.
 type report struct {
 	diagnostics         []protocol.Diagnostic
 	syntaxMissing       map[string]bool
@@ -57,6 +57,7 @@ func (r *report) Warning(err reporter.ErrorWithPos) {
 	}
 }
 
+// newDiagnostic converts an error with a position.
 func newDiagnostic(err reporter.ErrorWithPos, isWarning bool) protocol.Diagnostic {
 	pos := protocol.Position{
 		Line:      uint32(err.GetPosition().Line - 1),
@@ -81,9 +82,13 @@ func newDiagnostic(err reporter.ErrorWithPos, isWarning bool) protocol.Diagnosti
 
 // Format is the serialization format used to represent the default value.
 type Format int
+
+// ByteString is Go code for a slice of bytes. It is written to the generated
+// code without quotes.
 type ByteString string
 
 const (
+	// The zero value is not a format, so that a Format must be set.
 	_ Format = iota
 	// Descriptor uses the serialization format that protoc uses with the
 	// google.protobuf.FieldDescriptorProto.default_value field.
@@ -114,46 +119,55 @@ func NewIgnorables() Ignorables {
 // Resolver resolves source files for protocol buffer compilation.
 type Resolver struct {
 	protocompile.SourceResolver
+	// Dir is the directory that imports are relative to.
 	Dir string
+	// File is the path of the file that is compiled. It is not an import, so it is
+	// not relative to Dir.
+	File string
 }
 
-// NewResolver creates a new Resolver for the given directory.
+// NewResolver creates a new Resolver for the given directory. If the directory or
+// one above it contains a file named .root, imports are relative to that one.
 func NewResolver(dir string) *Resolver {
-	dir = filepath.Clean(dir)
-
-	for {
-		if _, err := os.Stat(filepath.Join(dir, ".root")); err == nil {
-			break
-		}
-
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-
-	r := &Resolver{Dir: dir}
+	r := &Resolver{Dir: findRoot(filepath.Clean(dir))}
 	r.Accessor = r.accessor
 	return r
 }
 
-func (r *Resolver) accessor(f string) (io.ReadCloser, error) {
-	// Normalize path separators
-	normalizedPath := strings.ReplaceAll(f, "\\", "/")
-	cleanPath := strings.TrimPrefix(normalizedPath, r.Dir)
-	cleanPath = strings.TrimPrefix(cleanPath, "/")
+// findRoot returns the closest directory with a file named .root, starting with
+// dir. If there is none, it returns dir.
+func findRoot(dir string) string {
+	current, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(current, ".root")); err == nil {
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return dir
+		}
+		current = parent
+	}
+}
 
-	filePath := filepath.Join(r.Dir, strings.TrimPrefix(f, r.Dir))
+// accessor opens a file by its path in an import statement. If it is not in the
+// directory of the resolver, it is taken from the directory of protoc.
+func (r *Resolver) accessor(f string) (io.ReadCloser, error) {
+	filePath := filepath.Join(r.Dir, filepath.FromSlash(f))
+	if f == r.File {
+		filePath = f
+	}
 
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		// Fallback to standard protoc include directory
-		protoPath, err := install.ProtoPath()
-		if err != nil {
-			return nil, err
+		protoPath, pathErr := install.ProtoPath()
+		if pathErr != nil {
+			return nil, pathErr
 		}
-		fallbackPath := path.Join(protoPath, "include", cleanPath)
+		fallbackPath := filepath.Join(protoPath, "include", filepath.FromSlash(f))
 		data, err = os.ReadFile(fallbackPath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read %s from %s or %s: %w", f, filePath, fallbackPath, err)
@@ -163,31 +177,28 @@ func (r *Resolver) accessor(f string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
+// marshalTags returns the struct tags of a field.
 func marshalTags(fd protoreflect.FieldDescriptor) string {
-	var buf bytes.Buffer
-
-	buf.WriteString("protobuf:")
-	buf.WriteRune('"')
-	buf.WriteString(buildTagString(fd, false))
-	buf.WriteRune('"')
+	out := []string{marshalTag("protobuf", buildTagString(fd, false))}
 
 	if fd.HasJSONName() {
-		buf.WriteString(` json:"`)
-		buf.WriteString(fd.JSONName())
-		buf.WriteRune('"')
+		out = append(out, marshalTag("json", fd.JSONName()))
 	}
 
 	if fd.IsMap() {
-		buf.WriteString(` protobuf_key:"`)
-		buf.WriteString(buildTagString(fd.MapKey(), true))
-		buf.WriteString(`" protobuf_val:"`)
-		buf.WriteString(buildTagString(fd.MapValue(), true))
-		buf.WriteRune('"')
+		out = append(out, marshalTag("protobuf_key", buildTagString(fd.MapKey(), true)))
+		out = append(out, marshalTag("protobuf_val", buildTagString(fd.MapValue(), true)))
 	}
 
-	return buf.String()
+	return strings.Join(out, " ")
 }
 
+// marshalTag returns a struct tag that can be written between backquotes.
+func marshalTag(name string, value string) string {
+	return name + ":" + strings.ReplaceAll(strconv.Quote(value), "`", `\x60`)
+}
+
+// buildTagString returns the content of the protobuf tag of a field.
 func buildTagString(fd protoreflect.FieldDescriptor, skipSyntax bool) string {
 	var tags []string
 
@@ -265,6 +276,7 @@ func buildTagString(fd protoreflect.FieldDescriptor, skipSyntax bool) string {
 	return strings.Join(tags, ",")
 }
 
+// marshalDefaultValue returns a default value as it is written in a tag.
 func marshalDefaultValue(v protoreflect.Value, ev protoreflect.EnumValueDescriptor, k protoreflect.Kind, f Format) (string, error) {
 	switch k {
 	case protoreflect.BoolKind:
@@ -317,6 +329,8 @@ func marshalDefaultValue(v protoreflect.Value, ev protoreflect.EnumValueDescript
 	return "", fmt.Errorf("unsupported kind for default value: %v", k)
 }
 
+// marshalBytes returns bytes as text, with escape sequences for those that
+// cannot be printed.
 func marshalBytes(b []byte) (string, error) {
 	var buf bytes.Buffer
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +18,10 @@ import (
 )
 
 const (
-	ConfigFilename     = "mod.yml"
+	// ConfigFilename is the name of the file with the configuration of the
+	// modules.
+	ConfigFilename = "mod.yml"
+	// DockerfileTemplate is the Dockerfile for a module that was built.
 	DockerfileTemplate = `
 FROM alpine:latest
 COPY . /srv
@@ -30,59 +32,102 @@ CMD ./app
 )
 
 var (
-	ErrConfigExists      = errors.New("module configuration already exists")
-	ErrConfigNotFound    = errors.New("module configuration not found")
-	ErrInvalidConfig     = errors.New("invalid configuration")
+	// ErrConfigExists is returned if the configuration would be overwritten.
+	ErrConfigExists = errors.New("module configuration already exists")
+	// ErrConfigNotFound is returned if there is no configuration.
+	ErrConfigNotFound = errors.New("module configuration not found")
+	// ErrInvalidConfig is returned if the configuration is incomplete.
+	ErrInvalidConfig = errors.New("invalid configuration")
+	// ErrInvalidDependency is returned if a dependency is not a path and a
+	// version.
 	ErrInvalidDependency = errors.New("invalid dependency format")
-	ErrInvalidReplace    = errors.New("invalid replace format")
-	ErrBuildFailed       = errors.New("build failed")
-	ErrNoTag             = errors.New("tag is required")
-	ErrProtoVHomeNotSet  = errors.New("protov environment variable not set")
+	// ErrInvalidReplace is returned if a replacement is not two dependencies with
+	// an arrow.
+	ErrInvalidReplace = errors.New("invalid replace format")
+	// ErrBuildFailed is returned if Go could not build a module.
+	ErrBuildFailed = errors.New("build failed")
+	// ErrNoTag is returned if the image has no tag.
+	ErrNoTag = errors.New("tag is required")
+	// ErrProtoVHomeNotSet is returned if the directory of protov is not known.
+	ErrProtoVHomeNotSet = errors.New("protov environment variable not set")
 )
 
 type (
+	// ModuleConfig is the configuration of a module.
 	ModuleConfig struct {
-		Name         string            `yaml:"name"`
-		Destination  string            `yaml:"destination"`
-		Mod          string            `yaml:"mod"`
-		GoVersion    string            `yaml:"go"`
-		ProtoFiles   []string          `yaml:"protos"`
-		Dependencies []string          `yaml:"dependencies"`
-		Replacements []string          `yaml:"replacements"`
-		MainTemplate []string          `yaml:"mainTemplate"`
-		BuildFlags   []string          `yaml:"buildFlags"`
-		Environment  map[string]string `yaml:"environment"`
-		Tests        []string          `yaml:"tests"`
+		// Name is the name of the module.
+		Name string `yaml:"name"`
+		// Destination is the output directory. Its content is replaced by the binary
+		// after a build.
+		Destination string `yaml:"destination"`
+		// Mod is the path of the Go module.
+		Mod string `yaml:"mod"`
+		// GoVersion is the Go version of the Go module.
+		GoVersion string `yaml:"go"`
+		// ProtoFiles lists the protobuf files to compile.
+		ProtoFiles []string `yaml:"protos"`
+		// Dependencies lists required Go modules, each as a path and a version.
+		Dependencies []string `yaml:"dependencies"`
+		// Replacements lists replaced Go modules, each as "old => new".
+		Replacements []string `yaml:"replacements"`
+		// MainTemplate lists the templates for the main package.
+		MainTemplate []string `yaml:"mainTemplate"`
+		// BuildFlags lists further arguments for go build.
+		BuildFlags []string `yaml:"buildFlags"`
+		// Environment holds environment variables for the build.
+		Environment map[string]string `yaml:"environment"`
+		// Tests lists tests. It is not used yet.
+		Tests []string `yaml:"tests"`
 	}
+	// Config is the content of the configuration file.
 	Config struct {
+		// Modules lists the modules.
 		Modules []ModuleConfig `yaml:"modules"`
 	}
+	// Module is the command that creates and builds modules.
 	Module struct {
-		Init      ModuleInit      `long:"init" help:"initializes a new module"`
-		Build     ModuleBuild     `long:"build" help:"builds the module into a standalone Go application"`
+		// Init creates a configuration file.
+		Init ModuleInit `long:"init" help:"initializes a new module"`
+		// Build builds the modules.
+		Build ModuleBuild `long:"build" help:"builds the module into a standalone Go application"`
+		// Dockerize builds images of the modules.
 		Dockerize ModuleDockerize `long:"dockerize" help:"containerizes the module"`
-		Help      bool            `long:"help" help:"shows help"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
+	// ModuleInit is the command that creates a configuration file.
 	ModuleInit struct {
 	}
+	// ModuleBuild is the command that builds the modules.
 	ModuleBuild struct {
+		// Source leaves the generated source code and does not build a binary.
 		Source bool `long:"--source" help:"builds the module into Go source code"`
-		Help   bool `long:"help" help:"shows help"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
+	// ModuleDockerize is the command that builds images of the modules.
 	ModuleDockerize struct {
-		Tag      string  `long:"--tag" help:"image tag name"`
-		Builder  *string `long:"--builder" help:"specifies which tool to use to build the image"`
+		// Tag is the tag of the image.
+		Tag string `long:"--tag" help:"image tag name"`
+		// Builder is the tool that builds the image. The default is docker.
+		Builder *string `long:"--builder" help:"specifies which tool to use to build the image"`
+		// Platform is the platform of the image.
 		Platform *string `long:"--platform" help:"specifies the platform for which the image must be built"`
-		Buildx   bool    `long:"--buildx" help:"use buildx to build the image"`
-		Help     bool    `long:"help" help:"shows help"`
+		// Buildx uses buildx.
+		Buildx bool `long:"--buildx" help:"use buildx to build the image"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
 )
 
+// Run prints the help, because no command was given.
 func (mod *Module) Run() error {
 	flaggy.PrintHelp()
 	return nil
 }
 
+// Validate returns an error if there are no modules or one of them is
+// incomplete.
 func (c *Config) Validate() error {
 	if len(c.Modules) == 0 {
 		return fmt.Errorf("%w: no modules defined", ErrInvalidConfig)
@@ -97,6 +142,8 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// Validate returns an error if a required value is missing, or a dependency or
+// a replacement is invalid.
 func (mc *ModuleConfig) Validate() error {
 	if mc.Name == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalidConfig)
@@ -126,6 +173,7 @@ func (mc *ModuleConfig) Validate() error {
 	return nil
 }
 
+// Run writes a default configuration, unless there already is one.
 func (mi *ModuleInit) Run() error {
 	if _, err := os.Stat(ConfigFilename); err == nil {
 		return ErrConfigExists
@@ -151,6 +199,8 @@ func (mi *ModuleInit) Run() error {
 	return nil
 }
 
+// createDefaultConfig returns a configuration with one module for the current
+// system.
 func (mi *ModuleInit) createDefaultConfig() *Config {
 	return &Config{
 		Modules: []ModuleConfig{
@@ -160,7 +210,7 @@ func (mi *ModuleInit) createDefaultConfig() *Config {
 				Mod:         "org/com/app",
 				GoVersion:   strings.TrimPrefix(runtime.Version(), "go"),
 				Dependencies: []string{
-					"github.com/vedadiyan/protolizer v0.0.1",
+					"github.com/vedadiyan/protolizer v1.1.0",
 				},
 				Environment: map[string]string{
 					"GOOS":   runtime.GOOS,
@@ -171,6 +221,7 @@ func (mi *ModuleInit) createDefaultConfig() *Config {
 	}
 }
 
+// Run builds the modules of the configuration.
 func (mb *ModuleBuild) Run() error {
 	if mb.Help {
 		flaggy.PrintHelp()
@@ -189,6 +240,7 @@ func (mb *ModuleBuild) Run() error {
 	return Build(config, mb.Source)
 }
 
+// loadConfig reads the configuration.
 func (mb *ModuleBuild) loadConfig() (*Config, error) {
 	data, err := ReadFile(ConfigFilename)
 	if err != nil {
@@ -206,6 +258,7 @@ func (mb *ModuleBuild) loadConfig() (*Config, error) {
 	return &config, nil
 }
 
+// Run builds the images of the modules.
 func (md *ModuleDockerize) Run() error {
 	if md.Help {
 		flaggy.PrintHelp()
@@ -237,6 +290,7 @@ func (md *ModuleDockerize) Run() error {
 	return md.dockerizeModules(config)
 }
 
+// loadConfig reads the configuration.
 func (md *ModuleDockerize) loadConfig() (*Config, error) {
 	data, err := ReadFile(ConfigFilename)
 	if err != nil {
@@ -254,6 +308,7 @@ func (md *ModuleDockerize) loadConfig() (*Config, error) {
 	return &config, nil
 }
 
+// dockerizeModules builds an image of every module.
 func (md *ModuleDockerize) dockerizeModules(config *Config) error {
 	builder := md.getBuilder()
 	buildxFlag := md.getBuildxFlag()
@@ -268,6 +323,8 @@ func (md *ModuleDockerize) dockerizeModules(config *Config) error {
 	return nil
 }
 
+// dockerizeModule builds a module and an image of it, and removes the output
+// directory.
 func (md *ModuleDockerize) dockerizeModule(module ModuleConfig, builder, buildxFlag, platform string) error {
 	dockerfilePath := filepath.Join(module.Destination, "Dockerfile")
 	if err := WriteFile(dockerfilePath, []byte(DockerfileTemplate), 0644); err != nil {
@@ -286,6 +343,7 @@ func (md *ModuleDockerize) dockerizeModule(module ModuleConfig, builder, buildxF
 	return nil
 }
 
+// getBuilder returns the tool that builds the image.
 func (md *ModuleDockerize) getBuilder() string {
 	if md.Builder != nil && *md.Builder != "" {
 		return *md.Builder
@@ -293,6 +351,7 @@ func (md *ModuleDockerize) getBuilder() string {
 	return "docker"
 }
 
+// getBuildxFlag returns the argument for buildx, or an empty string.
 func (md *ModuleDockerize) getBuildxFlag() string {
 	if md.Buildx {
 		return "buildx"
@@ -300,6 +359,7 @@ func (md *ModuleDockerize) getBuildxFlag() string {
 	return ""
 }
 
+// getPlatform returns the argument for the platform, or an empty string.
 func (md *ModuleDockerize) getPlatform() string {
 	if md.Platform != nil && *md.Platform != "" {
 		return "--platform=" + *md.Platform
@@ -307,6 +367,7 @@ func (md *ModuleDockerize) getPlatform() string {
 	return ""
 }
 
+// buildDockerArgs returns the arguments for the tool that builds the image.
 func (md *ModuleDockerize) buildDockerArgs(buildxFlag, platform string) []string {
 	args := []string{"build"}
 
@@ -327,6 +388,8 @@ func (md *ModuleDockerize) buildDockerArgs(buildxFlag, platform string) []string
 	return args
 }
 
+// Build generates the code of every module and, unless sourceOnly is set,
+// builds the binaries.
 func Build(config *Config, sourceOnly bool) error {
 	if config == nil {
 		return fmt.Errorf("%w: config is nil", ErrInvalidConfig)
@@ -341,6 +404,8 @@ func Build(config *Config, sourceOnly bool) error {
 	return nil
 }
 
+// buildModule generates the code of a module, including the packages that its
+// files import, and builds the binary.
 func buildModule(module ModuleConfig, sourceOnly bool) error {
 	if err := EnsureDirectory(module.Destination, 0755); err != nil {
 		return err
@@ -360,23 +425,25 @@ func buildModule(module ModuleConfig, sourceOnly bool) error {
 	}
 
 	globalMap := make([]*compiler.File, 0)
+	loaded := make(map[string]bool)
 
 	var recursiveLoad func(map[string]*compiler.File)
-	recursiveLoad = func(imports map[string]*compiler.File) {
-		for _, file := range imports {
-			for _, value := range file.Imports {
-				globalMap = append(globalMap, value)
-				recursiveLoad(value.Imports)
+	recursiveLoad = func(externals map[string]*compiler.File) {
+		for key, value := range externals {
+			if loaded[key] {
+				continue
 			}
+			loaded[key] = true
+			globalMap = append(globalMap, value)
+			recursiveLoad(value.Externals)
 		}
 	}
 
 	for _, file := range files {
-		recursiveLoad(file.Imports)
+		recursiveLoad(file.Externals)
 	}
 
 	for _, file := range globalMap {
-		log.Println(file.FileName)
 		if strings.HasPrefix(file.FilePath, module.Mod) {
 			continue
 		}
@@ -401,6 +468,7 @@ func buildModule(module ModuleConfig, sourceOnly bool) error {
 	return nil
 }
 
+// createGoMod writes the go.mod file of a module.
 func createGoMod(module ModuleConfig) error {
 	mod := new(modfile.File)
 
@@ -433,6 +501,7 @@ func createGoMod(module ModuleConfig) error {
 	return WriteFile(modPath, modBytes, 0644)
 }
 
+// addDependency adds a required module to a go.mod file.
 func addDependency(mod *modfile.File, dep string) error {
 	parts, err := ParseDependency(dep)
 	if err != nil {
@@ -446,6 +515,7 @@ func addDependency(mod *modfile.File, dep string) error {
 	return nil
 }
 
+// addReplacement adds a replaced module to a go.mod file.
 func addReplacement(mod *modfile.File, repl string) error {
 	segments := strings.Split(repl, "=>")
 	if len(segments) != 2 {
@@ -469,6 +539,8 @@ func addReplacement(mod *modfile.File, repl string) error {
 	return nil
 }
 
+// compileProtoFiles compiles the protobuf files of a module. Imported packages
+// that are not in the module are expected in its autogen directory.
 func compileProtoFiles(module ModuleConfig) ([]*compiler.File, error) {
 	if len(module.ProtoFiles) == 0 {
 		return []*compiler.File{}, nil
@@ -503,6 +575,8 @@ func compileProtoFiles(module ModuleConfig) ([]*compiler.File, error) {
 	return allFiles, nil
 }
 
+// processCodeGeneration runs the templates that the services of the files ask
+// for.
 func processCodeGeneration(ast *compiler.AST, destination string) error {
 	for _, file := range ast.Files {
 		outputDir := filepath.Join(destination, file.FilePath)
@@ -513,6 +587,7 @@ func processCodeGeneration(ast *compiler.AST, destination string) error {
 	return nil
 }
 
+// generateMainFiles runs the templates for the main package of a module.
 func generateMainFiles(module ModuleConfig, files []*compiler.File) error {
 	if len(module.MainTemplate) == 0 {
 		return nil
@@ -535,6 +610,7 @@ func generateMainFiles(module ModuleConfig, files []*compiler.File) error {
 	return nil
 }
 
+// buildBinary builds the binary of a module. It replaces the generated code.
 func buildBinary(module ModuleConfig) error {
 	tmpDir := os.TempDir()
 	tmpBinary := filepath.Join(tmpDir, uuid.New().String())
@@ -561,6 +637,8 @@ func buildBinary(module ModuleConfig) error {
 	return nil
 }
 
+// setEnvironment sets environment variables of this process, which the build
+// inherits.
 func setEnvironment(env map[string]string) error {
 	for key, value := range env {
 		if err := os.Setenv(key, value); err != nil {
@@ -570,6 +648,8 @@ func setEnvironment(env map[string]string) error {
 	return nil
 }
 
+// cleanupAndMoveBinary removes everything in the output directory and moves the
+// binary there.
 func cleanupAndMoveBinary(module ModuleConfig, tmpBinary string) error {
 	entries, err := os.ReadDir(module.Destination)
 	if err != nil {
@@ -597,6 +677,7 @@ func cleanupAndMoveBinary(module ModuleConfig, tmpBinary string) error {
 	return nil
 }
 
+// getBinaryName returns the file name of the binary for an operating system.
 func getBinaryName(goos string) string {
 	switch goos {
 	case "windows":
@@ -608,6 +689,8 @@ func getBinaryName(goos string) string {
 	}
 }
 
+// ParseDependency splits a dependency into a path and a version. The version is
+// v0.0.0 if there is none.
 func ParseDependency(dep string) ([2]string, error) {
 	dep = strings.TrimSpace(dep)
 	if dep == "" {
@@ -632,6 +715,7 @@ func ParseDependency(dep string) ([2]string, error) {
 	return [2]string{path, version}, nil
 }
 
+// validateReplacement returns an error if a replacement is invalid.
 func validateReplacement(repl string) error {
 	segments := strings.Split(repl, "=>")
 	if len(segments) != 2 {
@@ -649,6 +733,7 @@ func validateReplacement(repl string) error {
 	return nil
 }
 
+// ParseGoFile parses Go code.
 func ParseGoFile(code []byte) (string, error) {
 	if len(code) == 0 {
 		return "", errors.New("empty Go source code")

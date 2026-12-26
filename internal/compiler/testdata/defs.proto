@@ -1,0 +1,9 @@
+edition = "2023";
+package defs;
+option go_package = "gen/defs";
+import "common.proto";
+enum Color { RED = 0; BLUE = 2; }
+message D {
+  int32 a = 1 [default = 5]; string b = 2 [default = "q\"x"]; float c = 3 [default = inf]; Color d = 4 [default = BLUE]; bytes e = 5 [default = "ok"]; bool f = 6 [default = true];
+  other.Shared g = 7; other.Level h = 8 [default = HIGH]; map<string, other.Shared> i = 9; repeated other.Level j = 10; D child = 11; uint64 k = 12 [default = 18446744073709551615];
+}

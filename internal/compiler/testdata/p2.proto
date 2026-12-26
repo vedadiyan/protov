@@ -1,0 +1,4 @@
+syntax = "proto2";
+package p2;
+option go_package = "gen/p2";
+message P { optional int32 a = 1 [default = 7]; required string b = 2; repeated int32 c = 3; optional bytes d = 4 [default="z"]; optional string e = 5 [default="hi"]; }

@@ -1,5 +1,5 @@
 {{- define "Enum" }}
-type {{.Name}} uint
+type {{.Name}} {{.Type}}
 {{$EnumName:=.Name}}
 const(
 {{- range $field := .Values}}

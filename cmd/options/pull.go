@@ -13,36 +13,54 @@ import (
 )
 
 var (
-	ErrNoRepo          = errors.New("repository URI is required")
-	ErrInvalidRepo     = errors.New("invalid repository URI")
+	// ErrNoRepo is returned if there is no repository.
+	ErrNoRepo = errors.New("repository URI is required")
+	// ErrInvalidRepo is returned if the address of a repository is not allowed.
+	ErrInvalidRepo = errors.New("invalid repository URI")
+	// ErrProtoPathNotSet is returned if the directory of protov is not known.
 	ErrProtoPathNotSet = errors.New("proto path not configured")
-	ErrGitNotFound     = errors.New("git is not installed or not in PATH")
-	ErrCloneFailed     = errors.New("git clone failed")
+	// ErrGitNotFound is returned if git is not installed.
+	ErrGitNotFound = errors.New("git is not installed or not in PATH")
+	// ErrCloneFailed is returned if git could not clone a repository.
+	ErrCloneFailed = errors.New("git clone failed")
+	// ErrDirectoryCreate is returned if a directory could not be created.
 	ErrDirectoryCreate = errors.New("failed to create directory")
 )
 
 type (
+	// Pull is the command that gets protobuf files and templates.
 	Pull struct {
-		Proto    Proto    `long:"proto" help:"pulls protobuffer dependencies"`
+		// Proto gets protobuf files.
+		Proto Proto `long:"proto" help:"pulls protobuffer dependencies"`
+		// Template gets templates.
 		Template Template `long:"template" help:"pulls template dependencies"`
-		Help     bool     `long:"help" help:"shows help"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
 
+	// Proto is the command that gets protobuf files from a repository.
 	Proto struct {
+		// Repo is the address of the repository.
 		Repo string `long:"--repo" help:"link to the repository"`
-		Help bool   `long:"help" help:"shows help"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
+	// Template is the command that gets templates from a repository.
 	Template struct {
+		// Repo is the address of the repository.
 		Repo string `long:"--repo" help:"link to the template repository"`
-		Help bool   `long:"help" help:"shows help"`
+		// Help shows the help.
+		Help bool `long:"help" help:"shows help"`
 	}
 )
 
+// Run prints the help, because no command was given.
 func (p *Pull) Run() error {
 	flaggy.PrintHelp()
 	return nil
 }
 
+// Run clones the repository.
 func (p *Proto) Run() error {
 	if p.Help {
 		flaggy.PrintHelp()
@@ -61,6 +79,8 @@ func (p *Proto) Run() error {
 	return p.pullRepository()
 }
 
+// validate returns an error if the address of the repository is missing or not
+// allowed.
 func (p *Proto) validate() error {
 	if len(p.Repo) == 0 {
 		return ErrNoRepo
@@ -73,6 +93,7 @@ func (p *Proto) validate() error {
 	return nil
 }
 
+// checkPrerequisites returns an error if git is missing.
 func (p *Proto) checkPrerequisites() error {
 	if err := CheckTool("git"); err != nil {
 		return ErrGitNotFound
@@ -80,6 +101,7 @@ func (p *Proto) checkPrerequisites() error {
 	return nil
 }
 
+// pullRepository clones the repository to the directory for protobuf files.
 func (p *Proto) pullRepository() error {
 	protoPath, err := install.ProtoPath()
 	if err != nil {
@@ -107,6 +129,7 @@ func (p *Proto) pullRepository() error {
 	return nil
 }
 
+// cloneRepo clones the latest commit of a repository to targetDir.
 func (p *Proto) cloneRepo(repoURI, targetDir string) error {
 	args := []string{"clone", repoURI}
 
@@ -120,6 +143,7 @@ func (p *Proto) cloneRepo(repoURI, targetDir string) error {
 	return nil
 }
 
+// Run clones the repository.
 func (t *Template) Run() error {
 	if t.Help {
 		flaggy.PrintHelp()
@@ -138,6 +162,8 @@ func (t *Template) Run() error {
 	return t.pullRepository()
 }
 
+// validate returns an error if the address of the repository is missing or not
+// allowed.
 func (t *Template) validate() error {
 	if len(t.Repo) == 0 {
 		return ErrNoRepo
@@ -150,6 +176,7 @@ func (t *Template) validate() error {
 	return nil
 }
 
+// checkPrerequisites returns an error if git is missing.
 func (t *Template) checkPrerequisites() error {
 	if err := CheckTool("git"); err != nil {
 		return ErrGitNotFound
@@ -157,6 +184,7 @@ func (t *Template) checkPrerequisites() error {
 	return nil
 }
 
+// pullRepository clones the repository to the directory for templates.
 func (t *Template) pullRepository() error {
 	protoPath, err := install.ProtoPath()
 	if err != nil {
@@ -184,6 +212,7 @@ func (t *Template) pullRepository() error {
 	return nil
 }
 
+// cloneRepo clones the latest commit of a repository to targetDir.
 func (t *Template) cloneRepo(repoURI, targetDir string) error {
 	args := []string{"clone", repoURI}
 
@@ -197,6 +226,8 @@ func (t *Template) cloneRepo(repoURI, targetDir string) error {
 	return nil
 }
 
+// validateRepoURI returns an error if the address of a repository is invalid or
+// contains characters with a meaning in a shell.
 func validateRepoURI(repo string) error {
 	if repo == "" {
 		return errors.New("empty repository URI")
@@ -265,6 +296,7 @@ func validateRepoURI(repo string) error {
 	return nil
 }
 
+// ValidateGitRepository returns an error if path is not a git repository.
 func ValidateGitRepository(path string) error {
 	gitDir := filepath.Join(path, ".git")
 	info, err := os.Stat(gitDir)

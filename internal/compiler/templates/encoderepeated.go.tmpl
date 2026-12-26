@@ -11,6 +11,8 @@
         {{template "EncodeRepeatedFloat32" .}}
     {{- else if eq .Index 14}}
         {{template "EncodeRepeatedFloat64" .}}
+    {{- else if eq .Index 17}}
+        {{template "EncodeRepeatedBytes" .}}
     {{- else if eq .Index 24}}
         {{template "EncodeRepeatedString" .}}
     {{- else if eq .Index 25}}
@@ -21,98 +23,93 @@
 {{- end}}
 
 {{- define "EncodeBytes"}}
-data, err := pdk.EncodeBytes(int64({{if eq .Optional true}}*{{end}}x.{{.Name}}), field.Tags.Protobuf.WireType)
-defer memory.Dealloc(data)
-if err != nil {
-    return err
-}
-data.WriteTo(buffer)
+pdk.BytesInlineEncode(x.{{.Name}}, buffer)
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedBool"}}
-innerBuffer := memory.Alloc(0)
-defer memory.Dealloc(innerBuffer)
+pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})), buffer)
 for _, value := range x.{{.Name}} {
-    pdk.BoolInlineEncode(value, innerBuffer)
+    pdk.BoolInlineEncode(value, buffer)
 }
-bytes := pdk.BufferEncode(innerBuffer)
-bytes.WriteTo(buffer)
-memory.Dealloc(bytes)
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedSigned"}}
+{{- if .Size}}
+pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*{{.Size}}), buffer)
+for _, value := range x.{{.Name}} {
+    pdk.SignedNumberInlineEncoder(int64(value), field.Tags.Protobuf.WireType, buffer)
+}
+{{- else}}
 innerBuffer := memory.Alloc(0)
-defer memory.Dealloc(innerBuffer)
 for _, value := range x.{{.Name}} {
     pdk.SignedNumberInlineEncoder(int64(value), field.Tags.Protobuf.WireType, innerBuffer)
 }
-bytes := pdk.BufferEncode(innerBuffer)
-bytes.WriteTo(buffer)
-memory.Dealloc(bytes)
+pdk.BufferInlineEncode(innerBuffer, buffer)
+memory.Dealloc(innerBuffer)
+{{- end}}
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedUnsigned"}}
 innerBuffer := memory.Alloc(0)
-defer memory.Dealloc(innerBuffer)
 for _, value := range x.{{.Name}} {
-    pdk.UnsignedNumberInlineEncoder(uint64(value), ffield.Tags.Protobuf.WireTypeield, innerBuffer)
+    pdk.UvarintInlineEncode(uint64(value), innerBuffer)
 }
-bytes := pdk.BufferEncode(innerBuffer)
-bytes.WriteTo(buffer)
-memory.Dealloc(bytes)
+pdk.BufferInlineEncode(innerBuffer, buffer)
+memory.Dealloc(innerBuffer)
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedFloat32"}}
-innerBuffer := memory.Alloc(0)
-defer memory.Dealloc(innerBuffer)
+pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*4), buffer)
 for _, value := range x.{{.Name}} {
-    pdk.Float32InlineEncode(value, innerBuffer)
+    pdk.Float32InlineEncode(value, buffer)
 }
-bytes := pdk.BufferEncode(innerBuffer)
-bytes.WriteTo(buffer)
-pdk.Dealloc(bytes)
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedFloat64"}}
-innerBuffer := memory.Alloc(0)
-defer memory.Dealloc(innerBuffer)
+pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*8), buffer)
 for _, value := range x.{{.Name}} {
-    pdk.Float64InlineEncode(value, innerBuffer)
+    pdk.Float64InlineEncode(value, buffer)
 }
-bytes := pdk.BufferEncode(innerBuffer)
-bytes.WriteTo(buffer)
-memory.Dealloc(bytes)
+return nil
+{{- end}}
+
+{{- define "EncodeRepeatedBytes"}}
+for i, value := range x.{{.Name}} {
+    if i != 0 {
+        buffer.Write(field.Tag)
+    }
+    pdk.BytesInlineEncode(value, buffer)
+}
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedString"}}
-for i, x := range x.{{.Name}} {
+for i, value := range x.{{.Name}} {
     if i != 0 {
         buffer.Write(field.Tag)
     }
-    pdk.StringInlineEncode(x, buffer)
+    pdk.StringInlineEncode(value, buffer)
 }
 return nil
 {{- end}}
 
 {{- define "EncodeRepeatedMessage"}}
-for i, value := range x.{{.Name}} {
+for i := range x.{{.Name}} {
     if i != 0 {
         buffer.Write(field.Tag)
     }
-    data, err := protolizer.StaticCodec().InlineMarshal(&value)
+    data, err := protolizer.StaticCodec().InlineMarshal(&x.{{.Name}}[i])
     if err != nil {
+        memory.Dealloc(data)
         return err
     }
-    bytes := pdk.BufferEncode(data)
-    bytes.WriteTo(buffer)
+    pdk.BufferInlineEncode(data, buffer)
     memory.Dealloc(data)
-    memory.Dealloc(bytes)
 }
 return nil
 {{- end}}

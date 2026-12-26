@@ -9,6 +9,8 @@ import (
 	"github.com/vedadiyan/protov/internal/system/common"
 )
 
+// protoPath returns the directory for the files with options. It creates the
+// directory if needed.
 func protoPath() (string, error) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -22,6 +24,8 @@ func protoPath() (string, error) {
 	return protocDir, nil
 }
 
+// Install downloads the files with options. It sends the progress in percent to
+// progressChannel, which can be nil.
 func Install(progressChannel chan<- int) error {
 	repos, err := common.LatestTag("vedadiyan", "options")
 	if err != nil {

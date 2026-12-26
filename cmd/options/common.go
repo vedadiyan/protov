@@ -17,24 +17,38 @@ import (
 )
 
 const (
+	// MaxFilenameLength is the longest file name that is written.
 	MaxFilenameLength = 255
-	MaxPathLength     = 4096
-	CommandTimeout    = 30 * time.Second
-	MaxFileSize       = 100 * 1024 * 1024 // 100MB
+	// MaxPathLength is the longest path that is accepted.
+	MaxPathLength = 4096
+	// CommandTimeout is the time that a tool may run.
+	CommandTimeout = 30 * time.Second
+	// MaxFileSize is the size of the largest file that is read.
+	MaxFileSize = 100 * 1024 * 1024 // 100MB
 )
 
 var (
-	ErrInvalidPath      = errors.New("invalid path")
-	ErrFileNotFound     = errors.New("file not found")
-	ErrFileTooLarge     = errors.New("file exceeds maximum size")
-	ErrCommandTimeout   = errors.New("command execution timeout")
-	ErrToolNotFound     = errors.New("required tool not found")
-	ErrEmptyData        = errors.New("empty data")
-	ErrInvalidFilename  = errors.New("invalid filename")
-	ErrNotWritable      = errors.New("directory not writable")
+	// ErrInvalidPath is returned if a path cannot be used.
+	ErrInvalidPath = errors.New("invalid path")
+	// ErrFileNotFound is returned if a file does not exist.
+	ErrFileNotFound = errors.New("file not found")
+	// ErrFileTooLarge is returned if a file is larger than MaxFileSize.
+	ErrFileTooLarge = errors.New("file exceeds maximum size")
+	// ErrCommandTimeout is returned if a tool runs longer than CommandTimeout.
+	ErrCommandTimeout = errors.New("command execution timeout")
+	// ErrToolNotFound is returned if a tool is not installed.
+	ErrToolNotFound = errors.New("required tool not found")
+	// ErrEmptyData is returned if a file would be empty.
+	ErrEmptyData = errors.New("empty data")
+	// ErrInvalidFilename is returned if nothing is left of a file name.
+	ErrInvalidFilename = errors.New("invalid filename")
+	// ErrNotWritable is returned if a directory cannot be written to.
+	ErrNotWritable = errors.New("directory not writable")
+	// ErrInvalidExtension is returned if a file is not a protobuf file.
 	ErrInvalidExtension = errors.New("invalid file extension")
 )
 
+// ValidateFilePath returns an error if a path is empty, too long, or not valid.
 func ValidateFilePath(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: empty path", ErrInvalidPath)
@@ -62,6 +76,7 @@ func ValidateFilePath(path string) error {
 	return nil
 }
 
+// ValidateFileExists returns an error if path is not a file that can be read.
 func ValidateFileExists(path string) error {
 	if err := ValidateFilePath(path); err != nil {
 		return err
@@ -86,6 +101,7 @@ func ValidateFileExists(path string) error {
 	return nil
 }
 
+// ValidateProtoFile returns an error if path is not a protobuf file.
 func ValidateProtoFile(path string) error {
 	if err := ValidateFileExists(path); err != nil {
 		return err
@@ -98,6 +114,8 @@ func ValidateProtoFile(path string) error {
 	return nil
 }
 
+// ValidateOutputPath returns an error if path cannot be used as an output
+// directory. The directory does not have to exist.
 func ValidateOutputPath(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: empty output path", ErrInvalidPath)
@@ -128,6 +146,7 @@ func ValidateOutputPath(path string) error {
 	return nil
 }
 
+// ReadFile reads a file of at most MaxFileSize.
 func ReadFile(path string) ([]byte, error) {
 	if err := ValidateFilePath(path); err != nil {
 		return nil, err
@@ -153,6 +172,7 @@ func ReadFile(path string) ([]byte, error) {
 	return data, nil
 }
 
+// WriteFile writes a file. It does not write an empty one.
 func WriteFile(path string, data []byte, perm os.FileMode) error {
 	if len(data) == 0 {
 		return ErrEmptyData
@@ -169,6 +189,7 @@ func WriteFile(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// EnsureDirectory creates a directory and the ones above it, unless they exist.
 func EnsureDirectory(path string, perm os.FileMode) error {
 	if err := ValidateFilePath(path); err != nil {
 		return err
@@ -181,6 +202,8 @@ func EnsureDirectory(path string, perm os.FileMode) error {
 	return nil
 }
 
+// SanitizeFilename removes everything from a name that would lead to another
+// directory.
 func SanitizeFilename(name string) string {
 	name = strings.ReplaceAll(name, "/", "")
 	name = strings.ReplaceAll(name, "\\", "")
@@ -195,6 +218,8 @@ func SanitizeFilename(name string) string {
 	return name
 }
 
+// ReadTemplateFile reads a template. A relative path is taken from the template
+// directory of protov.
 func ReadTemplateFile(file string) ([]byte, error) {
 	cleaned := filepath.Clean(file)
 
@@ -214,6 +239,8 @@ func ReadTemplateFile(file string) ([]byte, error) {
 	return ReadFile(templatePath)
 }
 
+// Exec runs a tool in a directory. It returns what the tool wrote to its error
+// output.
 func Exec(name string, dir string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), CommandTimeout)
 	defer cancel()
@@ -234,6 +261,7 @@ func Exec(name string, dir string, args ...string) error {
 	return nil
 }
 
+// CheckTool returns an error if a tool is not installed.
 func CheckTool(name string) error {
 	if _, err := exec.LookPath(name); err != nil {
 		return fmt.Errorf("%w: %s", ErrToolNotFound, name)
@@ -241,6 +269,7 @@ func CheckTool(name string) error {
 	return nil
 }
 
+// CheckTools returns an error if one of the tools is not installed.
 func CheckTools(tools []string) error {
 	for _, tool := range tools {
 		if err := CheckTool(tool); err != nil {
@@ -250,6 +279,7 @@ func CheckTools(tools []string) error {
 	return nil
 }
 
+// Format formats a Go file and corrects its imports.
 func Format(dir, fileName string) error {
 	if err := CheckTools([]string{"gofmt", "goimports"}); err != nil {
 		return err
@@ -266,6 +296,9 @@ func Format(dir, fileName string) error {
 	return nil
 }
 
+// CompileFile compiles a protobuf file and writes the generated code to
+// outputDir. If preProcess is not nil, it can change a file before its code is
+// generated.
 func CompileFile(protoPath, goModuleName, outputDir string, preProcess func(file *compiler.File)) (*compiler.AST, error) {
 	if err := ValidateProtoFile(protoPath); err != nil {
 		return nil, fmt.Errorf("invalid proto file: %w", err)
@@ -294,6 +327,7 @@ func CompileFile(protoPath, goModuleName, outputDir string, preProcess func(file
 	return ast, nil
 }
 
+// compileAndWriteFile generates the code of a file, and writes and formats it.
 func compileAndWriteFile(file *compiler.File, goModuleName, outputDir string, preProcess func(file *compiler.File)) error {
 	if preProcess != nil {
 		preProcess(file)
@@ -307,7 +341,10 @@ func compileAndWriteFile(file *compiler.File, goModuleName, outputDir string, pr
 		return ErrEmptyData
 	}
 
-	localFilePath := strings.Replace(filepath.Clean(file.FilePath), filepath.Clean(goModuleName), "", 1)
+	localFilePath := filepath.Clean(file.FilePath)
+	if goModuleName != "" {
+		localFilePath = strings.Replace(localFilePath, filepath.Clean(goModuleName), "", 1)
+	}
 
 	dir := filepath.Join(outputDir, localFilePath)
 	if err := EnsureDirectory(dir, 0755); err != nil {
@@ -331,6 +368,8 @@ func compileAndWriteFile(file *compiler.File, goModuleName, outputDir string, pr
 	return nil
 }
 
+// ProcessTemplate runs a template and writes the result to a file. Go files are
+// formatted.
 func ProcessTemplate(templatePath string, data interface{}, outputDir, outputName string) error {
 	templateData, err := ReadTemplateFile(templatePath)
 	if err != nil {
@@ -374,6 +413,8 @@ func ProcessTemplate(templatePath string, data interface{}, outputDir, outputNam
 	return nil
 }
 
+// ProcessServiceCodeGeneration runs the templates given by the @generate
+// comments of the services.
 func ProcessServiceCodeGeneration(file *compiler.File, ast *compiler.AST, outputDir string) error {
 	for _, srv := range file.Services {
 		for _, cg := range srv.CodeGeneration {

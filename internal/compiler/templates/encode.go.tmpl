@@ -58,7 +58,7 @@ return nil
 {{- end}}
 
 {{- define "EncodeFloat32"}}
-pdk.Float32InlineEncode(int64({{if eq .Optional true}}*{{end}}x.{{.Name}}), buffer)
+pdk.Float32InlineEncode(float32({{if eq .Optional true}}*{{end}}x.{{.Name}}), buffer)
 return nil
 {{- end}}
 
@@ -74,11 +74,11 @@ return nil
 
 {{- define "EncodeMessage"}}
 data, err := protolizer.StaticCodec().InlineMarshal(x.{{.Name}})
-defer memory.Dealloc(data)
 if err != nil {
+    memory.Dealloc(data)
     return err
-}  
-
+}
 pdk.BufferInlineEncode(data, buffer)
+memory.Dealloc(data)
 return nil
 {{- end}}

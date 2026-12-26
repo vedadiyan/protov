@@ -6,12 +6,12 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"fmt"
-	"log"
 	"maps"
 	"math"
 	"os"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 	"text/template"
 	"unicode"
@@ -56,95 +56,165 @@ var (
 )
 
 type (
+	// Field is a field of a message, as used by the templates.
 	Field struct {
-		Name          string
-		Type          string
-		BaseType      string
-		KeyBaseType   string
+		// Name is the name in Go.
+		Name string
+		// Type is the type in Go.
+		Type string
+		// BaseType is the type of a single value in Go, without a pointer.
+		BaseType string
+		// KeyBaseType is the type of the keys of a map.
+		KeyBaseType string
+		// IndexBaseType is the type of the items of a list, or of the values of a
+		// map, without a pointer.
 		IndexBaseType string
-		Options       map[string]any
-		Optional      bool
+		// Options holds the custom options.
+		Options map[string]any
+		// Optional is set if the field has the keyword optional. Its type is then a
+		// pointer, except for bytes.
+		Optional bool
+		// MarshalledTag holds the struct tags.
 		MarshalledTag string
-		Kind          reflect.Kind
-		Index         reflect.Kind
-		Key           reflect.Kind
-		FieldNum      int
-		Default       string
-		HasDefault    bool
+		// Kind is the kind of the field. It is reflect.Array for lists and bytes.
+		Kind reflect.Kind
+		// Index is the kind of the items of a list, or of the values of a map. It is
+		// reflect.Uint8 if the field itself is of type bytes.
+		Index reflect.Kind
+		// Key is the kind of the keys of a map.
+		Key reflect.Kind
+		// FieldNum is the number of the field.
+		FieldNum int
+		// Default is the default value as Go code.
+		Default string
+		// HasDefault is set if there is a default value. The field is then always
+		// encoded, unless it is optional and nil.
+		HasDefault bool
+		// Size is the encoded length of an item of a list, or 0 if it depends on the
+		// item.
+		Size int
 	}
 
+	// EnumValue is a value of an enum.
 	EnumValue struct {
-		Name   string
+		// Name is the name of the value.
+		Name string
+		// Number is the number of the value.
 		Number int
 	}
 
+	// Enum is an enum, as used by the templates.
 	Enum struct {
-		Name    string
-		Values  []*EnumValue
+		// Name is the name in Go.
+		Name string
+		// Type is the underlying type in Go: int if there are negative numbers, and
+		// uint otherwise.
+		Type string
+		// Values lists the values.
+		Values []*EnumValue
+		// Options holds the custom options.
 		Options map[string]any
-		File    *File
+		// File is the file with the enum.
+		File *File
 	}
 
+	// Message is a message, as used by the templates.
 	Message struct {
-		Name       string
-		Fields     []*Field
+		// Name is the name in Go.
+		Name string
+		// Fields lists the fields.
+		Fields []*Field
+		// Ignorables holds the names of nested messages that only describe the
+		// entries of maps.
 		Ignorables Ignorables
-		Options    map[string]any
+		// Options holds the custom options.
+		Options map[string]any
+		// Descriptor is the descriptor as JSON in base64.
 		Descriptor string
-		TypeName   string
-		File       *File
+		// TypeName is the full name of the message in protobuf.
+		TypeName string
+		// File is the file with the message.
+		File *File
 	}
 
+	// Service is a service, as used by the templates.
 	Service struct {
-		Name           string
-		Options        map[string]any
-		Descriptor     string
-		Rpcs           []*Rpc
-		RpcOptions     map[string]any
+		// Name is the name of the service.
+		Name string
+		// Options holds the custom options.
+		Options map[string]any
+		// Descriptor is the descriptor as JSON in base64.
+		Descriptor string
+		// Rpcs lists the methods.
+		Rpcs []*Rpc
+		// RpcOptions holds the names and the types of the custom options of all
+		// methods.
+		RpcOptions map[string]any
+		// CodeGeneration lists the templates given by @generate comments.
 		CodeGeneration []string
-		File           *File
+		// File is the file with the service.
+		File *File
 	}
 
+	// Rpc is a method of a service, as used by the templates.
 	Rpc struct {
-		Name            string
-		Options         map[string]any
-		Descriptor      string
-		Input           string
-		Output          string
-		ServiceName     string
+		// Name is the name of the method.
+		Name string
+		// Options holds the custom options and the comments that start with an at
+		// sign.
+		Options map[string]any
+		// Descriptor is not used yet.
+		Descriptor string
+		// Input is the type of the request in Go.
+		Input string
+		// Output is the type of the response in Go.
+		Output string
+		// ServiceName is the name of the service.
+		ServiceName string
+		// ClientStreaming is set if the client sends a stream.
 		ClientStreaming bool
+		// ServerStreaming is set if the server sends a stream.
 		ServerStreaming bool
 	}
 
+	// File is a protobuf file, as used by the templates.
 	File struct {
-		Dir         string
+		// Dir is the directory with the file.
+		Dir string
+		// PackageName is the name of the Go package.
 		PackageName string
-		FilePath    string
-		Source      string
-		Options     map[string]any
-		Messages    []*Message
-		Imports     map[string]*File
-		Services    []*Service
-		Enums       []*Enum
-		Comments    map[string]string
-		FileName    string
-
-		imports map[string]bool
+		// FilePath is the import path of the Go package.
+		FilePath string
+		// Source is the name of the file.
+		Source string
+		// Options holds the custom options.
+		Options map[string]any
+		// Messages lists the messages, including nested ones.
+		Messages []*Message
+		// Imports maps the import paths of other Go packages to a file of each.
+		Imports map[string]*File
+		// Services lists the services.
+		Services []*Service
+		// Enums lists the enums, including those in messages.
+		Enums []*Enum
+		// Comments maps the paths of declarations to the comments in front of them.
+		Comments map[string]string
+		// FileName is the name of the file without its extension, in lower case.
+		FileName string
+		// Externals maps the paths of all used protobuf files in other Go packages to
+		// the files.
+		Externals map[string]*File
 	}
 
+	// AST holds the files that were parsed.
 	AST struct {
+		// Files lists the files.
 		Files []*File
 	}
 )
 
-var (
-	_globalTrack map[string]*Field
-)
-
-func init() {
-	_globalTrack = make(map[string]*Field)
-}
-
+// Compile returns the generated code of a file. It is not formatted, and can
+// have unused imports.
 func Compile(file *File) ([]byte, error) {
 	allTemplates := []string{
 		_decodeTemplate,
@@ -172,6 +242,7 @@ func Compile(file *File) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
+// Parse parses a protobuf file.
 func Parse(file string) (*AST, error) {
 	normalizedFile := strings.ReplaceAll(file, "\\", "/")
 	dir := path.Dir(normalizedFile) + "/"
@@ -179,9 +250,12 @@ func Parse(file string) (*AST, error) {
 	var report report
 	var symbols linker.Symbols
 
+	resolver := NewResolver(dir)
+	resolver.File = file
+
 	compiler := protocompile.Compiler{
 		SourceInfoMode: protocompile.SourceInfoExtraOptionLocations | protocompile.SourceInfoExtraComments,
-		Resolver:       NewResolver(dir),
+		Resolver:       protocompile.WithStandardImports(resolver),
 		Symbols:        &symbols,
 		Reporter:       &report,
 	}
@@ -206,11 +280,12 @@ func Parse(file string) (*AST, error) {
 	return ast, nil
 }
 
+// GetFile converts a file that was compiled.
 func GetFile(dir string, filePath string, file linker.File) (*File, error) {
 	out := &File{
-		Options: make(map[string]any),
-		Imports: make(map[string]*File),
-		imports: make(map[string]bool),
+		Options:   make(map[string]any),
+		Imports:   make(map[string]*File),
+		Externals: make(map[string]*File),
 	}
 	out.Dir = dir
 	_, out.Source = path.Split(filePath)
@@ -219,8 +294,7 @@ func GetFile(dir string, filePath string, file linker.File) (*File, error) {
 	out.Comments = GetComments(protodesc, file)
 
 	if opts, ok := file.Options().(*descriptorpb.FileOptions); ok {
-		out.FilePath = opts.GetGoPackage()
-		_, out.PackageName = path.Split(out.FilePath)
+		out.FilePath, out.PackageName = splitGoPackage(opts.GetGoPackage())
 		proto.RangeExtensions(opts, func(et protoreflect.ExtensionType, a any) bool {
 			key := fmt.Sprintf("%s.%s",
 				et.TypeDescriptor().Parent().FullName().Name(),
@@ -242,7 +316,7 @@ func GetFile(dir string, filePath string, file linker.File) (*File, error) {
 	}
 	out.Services = services
 
-	enums, err := out.GetEnums(file.Enums())
+	enums, err := out.getAllEnums(file)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get enums: %w", err)
 	}
@@ -251,6 +325,77 @@ func GetFile(dir string, filePath string, file linker.File) (*File, error) {
 	return out, nil
 }
 
+// getExternalFile returns the messages and enums of a file that belongs to
+// another Go package.
+func (file *File) getExternalFile(fd protoreflect.FileDescriptor) (*File, error) {
+	out := &File{
+		Dir:       file.Dir,
+		Options:   make(map[string]any),
+		Imports:   make(map[string]*File),
+		Externals: make(map[string]*File),
+	}
+	out.FilePath, out.PackageName = getGoPackage(fd)
+	_, out.Source = path.Split(fd.Path())
+	out.FileName = strings.ReplaceAll(strings.ToLower(out.Source), ".proto", "")
+
+	messages, err := out.GetMessages(fd.Messages(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get messages: %w", err)
+	}
+	out.Messages = messages
+
+	enums, err := out.getAllEnums(fd)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get enums: %w", err)
+	}
+	out.Enums = enums
+
+	return out, nil
+}
+
+// addImport adds the Go package of a message or an enum to the imports, unless it
+// is the package of the descriptor that refers to it.
+func (file *File) addImport(from protoreflect.Descriptor, to protoreflect.Descriptor) error {
+	if !isExternal(from, to) {
+		return nil
+	}
+	parent := to.ParentFile()
+	if _, ok := file.Externals[parent.Path()]; ok {
+		return nil
+	}
+
+	external, err := file.getExternalFile(parent)
+	if err != nil {
+		return err
+	}
+	file.Externals[parent.Path()] = external
+	if _, ok := file.Imports[external.FilePath]; !ok {
+		file.Imports[external.FilePath] = external
+	}
+	return nil
+}
+
+// addFieldImports adds the Go packages of the type of a field to the imports.
+func (file *File) addFieldImports(fd protoreflect.FieldDescriptor) error {
+	switch {
+	case fd.IsMap():
+		{
+			return file.addFieldImports(fd.MapValue())
+		}
+	case fd.Message() != nil:
+		{
+			return file.addImport(fd, fd.Message())
+		}
+	case fd.Enum() != nil:
+		{
+			return file.addImport(fd, fd.Enum())
+		}
+	}
+	return nil
+}
+
+// GetMessages converts messages and the messages in them, except for the ones
+// in ignoreList.
 func (file *File) GetMessages(md protoreflect.MessageDescriptors, ignoreList Ignorables) ([]*Message, error) {
 	l := md.Len()
 	if l == 0 {
@@ -293,6 +438,7 @@ func (file *File) GetMessages(md protoreflect.MessageDescriptors, ignoreList Ign
 	return out, nil
 }
 
+// GetMessage converts a message.
 func (file *File) GetMessage(message protoreflect.MessageDescriptor) (*Message, error) {
 	name := message.Name()
 	fullName := message.FullName()
@@ -306,6 +452,7 @@ func (file *File) GetMessage(message protoreflect.MessageDescriptor) (*Message, 
 		TypeName:   string(fullName),
 		Fields:     make([]*Field, 0, l),
 		Ignorables: NewIgnorables(),
+		Options:    make(map[string]any),
 		File:       file,
 	}
 
@@ -341,14 +488,16 @@ func (file *File) GetMessage(message protoreflect.MessageDescriptor) (*Message, 
 	return out, nil
 }
 
+// GetField converts a field.
 func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 	fieldType := getKind(fd)
 
 	out := &Field{
-		Name:          toGoName(string(fd.Name())),
+		Name:          toFieldName(string(fd.Name())),
 		Type:          fieldType,
-		BaseType:      cleanType(fieldType),
+		BaseType:      getBaseType(fd),
 		FieldNum:      int(fd.Number()),
+		Options:       make(map[string]any),
 		Optional:      fd.HasOptionalKeyword(),
 		MarshalledTag: marshalTags(fd),
 		HasDefault:    fd.HasDefault(),
@@ -358,7 +507,7 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 		switch fd.Kind() {
 		case protoreflect.StringKind:
 			{
-				out.Default = fmt.Sprintf(`"%v"`, fd.Default().Interface())
+				out.Default = strconv.Quote(fd.Default().String())
 			}
 		case protoreflect.BytesKind:
 			{
@@ -366,7 +515,7 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 			}
 		case protoreflect.EnumKind:
 			{
-				out.Default = fmt.Sprintf("%s_%s", fieldType, fd.DefaultEnumValue().Name())
+				out.Default = fmt.Sprintf("%s_%s", out.BaseType, fd.DefaultEnumValue().Name())
 			}
 		case protoreflect.FloatKind, protoreflect.DoubleKind:
 			{
@@ -390,28 +539,8 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 
 	}
 
-	if isExternalPackage, packageName := getImport(fd); isExternalPackage {
-		if _, ok := file.imports[packageName]; !ok {
-			newFile := &File{}
-			newFile.Options = make(map[string]any)
-			newFile.Imports = make(map[string]*File)
-			newFile.imports = make(map[string]bool)
-			newFile.Dir = file.Dir
-			message, err := newFile.GetMessage(fd.Message())
-			if err != nil {
-				return nil, err
-			}
-			newFile.Messages = append(newFile.Messages, message)
-
-			if opts, ok := fd.Message().ParentFile().Options().(*descriptorpb.FileOptions); ok {
-				newFile.FilePath = strings.Split(opts.GetGoPackage(), ";")[0]
-				_, newFile.PackageName = path.Split(newFile.FilePath)
-				newFile.FileName = strings.ReplaceAll(strings.ToLower(string(fd.Message().Name())), ".proto", "")
-			}
-			log.Println("External Package", packageName)
-			file.Imports[packageName] = newFile
-			file.imports[packageName] = true
-		}
+	if err := file.addFieldImports(fd); err != nil {
+		return nil, err
 	}
 
 	if opts, ok := fd.Options().(*descriptorpb.FieldOptions); ok {
@@ -426,24 +555,66 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 
 	switch {
 	case fd.IsMap():
-		out.Kind = reflect.Map
-		out.Index = getReflectedKind(fd.MapKey().Kind())
-		out.Key = getReflectedKind(fd.MapValue().Kind())
-		out.KeyBaseType = cleanType(getKind(fd.MapKey()))
-		out.IndexBaseType = cleanType(getKind(fd.MapValue()))
-
+		{
+			out.Kind = reflect.Map
+			out.Key = getReflectedKind(fd.MapKey().Kind())
+			out.Index = getReflectedKind(fd.MapValue().Kind())
+			out.KeyBaseType = getBaseType(fd.MapKey())
+			out.IndexBaseType = getBaseType(fd.MapValue())
+		}
 	case fd.IsList():
-		out.Kind = reflect.Array
-		out.Index = getReflectedKind(fd.Kind())
-		out.IndexBaseType = cleanType(fieldType)
-
+		{
+			out.Kind = reflect.Array
+			out.Index = getReflectedKind(fd.Kind())
+			out.IndexBaseType = getBaseType(fd)
+			out.Size = getSize(fd.Kind())
+		}
+	case isBytes(fd):
+		{
+			out.Kind = reflect.Array
+			out.Index = reflect.Uint8
+		}
 	default:
-		out.Kind = getReflectedKind(fd.Kind())
+		{
+			out.Kind = getReflectedKind(fd.Kind())
+		}
 	}
 
 	return out, nil
 }
 
+// getAllEnums returns the enums of a file, including those that are declared in
+// messages.
+func (file *File) getAllEnums(fd protoreflect.FileDescriptor) ([]*Enum, error) {
+	out, err := file.GetEnums(fd.Enums())
+	if err != nil {
+		return nil, err
+	}
+	nested, err := file.getNestedEnums(fd.Messages())
+	if err != nil {
+		return nil, err
+	}
+	return append(out, nested...), nil
+}
+
+// getNestedEnums returns the enums that are declared in messages.
+func (file *File) getNestedEnums(md protoreflect.MessageDescriptors) ([]*Enum, error) {
+	var out []*Enum
+	for i := range md.Len() {
+		enums, err := file.GetEnums(md.Get(i).Enums())
+		if err != nil {
+			return nil, err
+		}
+		nested, err := file.getNestedEnums(md.Get(i).Messages())
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(out, enums...), nested...)
+	}
+	return out, nil
+}
+
+// GetEnums converts enums.
 func (file *File) GetEnums(md protoreflect.EnumDescriptors) ([]*Enum, error) {
 	l := md.Len()
 	if l == 0 {
@@ -464,6 +635,7 @@ func (file *File) GetEnums(md protoreflect.EnumDescriptors) ([]*Enum, error) {
 	return out, nil
 }
 
+// getEnum converts an enum. It returns nil if the enum has no values.
 func (file *File) getEnum(enum protoreflect.EnumDescriptor) (*Enum, error) {
 	name := enum.Name()
 	ed := enum.Values()
@@ -473,9 +645,11 @@ func (file *File) getEnum(enum protoreflect.EnumDescriptor) (*Enum, error) {
 	}
 
 	out := &Enum{
-		Name:   string(name),
-		Values: make([]*EnumValue, 0, l),
-		File:   file,
+		Name:    string(name),
+		Type:    "uint",
+		Values:  make([]*EnumValue, 0, l),
+		Options: make(map[string]any),
+		File:    file,
 	}
 
 	if opts, ok := enum.Options().(*descriptorpb.EnumOptions); ok {
@@ -490,6 +664,9 @@ func (file *File) getEnum(enum protoreflect.EnumDescriptor) (*Enum, error) {
 
 	for i := 0; i < l; i++ {
 		evd := ed.Get(i)
+		if evd.Number() < 0 {
+			out.Type = "int"
+		}
 		out.Values = append(out.Values, &EnumValue{
 			Name:   string(evd.Name()),
 			Number: int(evd.Number()),
@@ -499,6 +676,7 @@ func (file *File) getEnum(enum protoreflect.EnumDescriptor) (*Enum, error) {
 	return out, nil
 }
 
+// GetServices converts services.
 func (file *File) GetServices(md protoreflect.ServiceDescriptors) ([]*Service, error) {
 	l := md.Len()
 	if l == 0 {
@@ -530,6 +708,8 @@ func (file *File) GetServices(md protoreflect.ServiceDescriptors) ([]*Service, e
 	return out, nil
 }
 
+// GetService converts a service. The index of the service leads to its
+// comments.
 func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescriptor) (*Service, error) {
 	methods := service.Methods()
 
@@ -601,14 +781,19 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 	return out, nil
 }
 
+// GetRpc converts a method. The indexes and the path lead to its comments.
 func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceName string, fd protoreflect.MethodDescriptor) (*Rpc, error) {
-	input := fd.Input().Name()
-	output := fd.Output().Name()
+	if err := file.addImport(fd, fd.Input()); err != nil {
+		return nil, err
+	}
+	if err := file.addImport(fd, fd.Output()); err != nil {
+		return nil, err
+	}
 
 	out := &Rpc{
 		Name:            string(fd.Name()),
-		Input:           string(input),
-		Output:          string(output),
+		Input:           getTypeName(fd, fd.Input()),
+		Output:          getTypeName(fd, fd.Output()),
 		ServiceName:     serviceName,
 		ClientStreaming: fd.IsStreamingClient(),
 		ServerStreaming: fd.IsStreamingServer(),
@@ -645,6 +830,8 @@ func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceNam
 
 // Helper functions
 
+// ConcatOptions adds the options in src to dest, with the names of their types
+// in place of the values.
 func ConcatOptions(dest map[string]any, src map[string]any) {
 	for key, value := range src {
 		if value, ok := value.(map[string]any); ok {
@@ -668,6 +855,8 @@ func ConcatOptions(dest map[string]any, src map[string]any) {
 	}
 }
 
+// ConcatOptionValues adds the options in src to dest. Items of a list that lack
+// an option of another item get its zero value.
 func ConcatOptionValues(dest map[string]any, src map[string]any) {
 	for key, value := range src {
 		if value, ok := value.(map[string]any); ok {
@@ -700,6 +889,8 @@ func ConcatOptionValues(dest map[string]any, src map[string]any) {
 	}
 }
 
+// getInnerOptions converts the value of an option. With an @embed comment, the
+// value is a path and is replaced by the content of the file.
 func (file *File) getInnerOptions(optionPath string, v any) any {
 	if v, ok := v.(*dynamicpb.Message); ok {
 		out := make(map[string]any)
@@ -740,6 +931,8 @@ func (file *File) getInnerOptions(optionPath string, v any) any {
 	return v
 }
 
+// canBeIgnored returns whether a field is a map, and the name of the message
+// that describes its entries.
 func canBeIgnored(fd protoreflect.FieldDescriptor) (bool, string) {
 	if fd.IsMap() {
 		return true, string(fd.Message().Name())
@@ -747,102 +940,115 @@ func canBeIgnored(fd protoreflect.FieldDescriptor) (bool, string) {
 	return false, ""
 }
 
-func cleanType(typ string) string {
-	typ = strings.ReplaceAll(typ, "*", "")
-	typ = strings.ReplaceAll(typ, "[]", "")
-	return typ
+// isBytes returns whether the values of a field are of type bytes.
+func isBytes(fd protoreflect.FieldDescriptor) bool {
+	return fd.Kind() == protoreflect.BytesKind
 }
 
-func getImport(fd protoreflect.FieldDescriptor) (bool, string) {
-	if fd.Kind() != protoreflect.MessageKind {
-		return false, ""
+// splitGoPackage returns the import path and the name of a Go package from the
+// go_package option, in which a semicolon can be in front of the name.
+func splitGoPackage(goPackage string) (string, string) {
+	importPath, name, ok := strings.Cut(goPackage, ";")
+	if !ok {
+		_, name = path.Split(importPath)
 	}
-
-	message := fd.Message()
-
-	packageName := fd.ParentFile().Package()
-	fullName := message.FullName()
-	if string(fullName) == string(packageName) {
-		return false, ""
-	}
-
-	log.Println("Package Name:", fullName, packageName)
-	if opts, ok := message.ParentFile().Options().(*descriptorpb.FileOptions); ok {
-		segments := strings.Split(opts.GetGoPackage(), ";")
-		return true, segments[0]
-	}
-	return false, ""
+	name = strings.Map(func(r rune) rune {
+		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return '_'
+	}, name)
+	return importPath, name
 }
 
-func canExlcudeImport(fd protoreflect.FieldDescriptor) bool {
-	if fd.Kind() != protoreflect.MessageKind {
-		return false
+// getGoPackage returns the import path and the name of the Go package of a file.
+func getGoPackage(fd protoreflect.FileDescriptor) (string, string) {
+	if opts, ok := fd.Options().(*descriptorpb.FileOptions); ok {
+		return splitGoPackage(opts.GetGoPackage())
 	}
-
-	message := fd.Message()
-
-	packageName := fd.ParentFile().Package()
-	fullName := message.FullName()
-	return strings.HasPrefix(string(fullName), string(packageName))
-
+	return "", ""
 }
 
+// isExternal returns whether to is in another Go package than from.
+func isExternal(from protoreflect.Descriptor, to protoreflect.Descriptor) bool {
+	fromPath, _ := getGoPackage(from.ParentFile())
+	toPath, _ := getGoPackage(to.ParentFile())
+	return fromPath != toPath
+}
+
+// getTypeName returns the name of a message or an enum in Go, as used in the
+// package of from.
+func getTypeName(from protoreflect.Descriptor, to protoreflect.Descriptor) string {
+	if !isExternal(from, to) {
+		return string(to.Name())
+	}
+	_, name := getGoPackage(to.ParentFile())
+	return fmt.Sprintf("%s.%s", name, to.Name())
+}
+
+// getKind returns the Go type of a field.
 func getKind(fd protoreflect.FieldDescriptor) string {
 	if fd.IsMap() {
 		return fmt.Sprintf("map[%s]%s", getKind(fd.MapKey()), getKind(fd.MapValue()))
 	}
 
-	var prefix string
-	if fd.HasOptionalKeyword() || fd.Kind() == protoreflect.MessageKind {
-		prefix = "*"
+	baseType := getBaseType(fd)
+	switch {
+	case fd.IsList():
+		{
+			return "[]" + baseType
+		}
+	case fd.Kind() == protoreflect.BytesKind || fd.Kind() == protoreflect.GroupKind:
+		{
+			return baseType
+		}
+	case fd.HasOptionalKeyword() || fd.Kind() == protoreflect.MessageKind:
+		{
+			return "*" + baseType
+		}
 	}
-	if fd.IsList() {
-		prefix = "[]"
-	}
+	return baseType
+}
 
-	var baseType string
+// getBaseType returns the Go type of a single value of a field, without a pointer
+// in front of it.
+func getBaseType(fd protoreflect.FieldDescriptor) string {
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
 		{
-			baseType = "bool"
+			return "bool"
 		}
 	case protoreflect.EnumKind:
 		{
-			isExternalPackage, importPath := getImport(fd)
-			if !isExternalPackage || canExlcudeImport(fd) {
-				baseType = string(fd.Enum().Name())
-				break
-			}
-			segement := strings.Split(importPath, "/")
-			baseType = fmt.Sprintf("%s.%s", segement[len(segement)-1], string(fd.Enum().Name()))
+			return getTypeName(fd, fd.Enum())
 		}
 	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind, protoreflect.Fixed32Kind:
 		{
-			baseType = "int"
+			return "int"
 		}
 	case protoreflect.Uint32Kind:
 		{
-			baseType = "uint"
+			return "uint"
 		}
 	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind, protoreflect.Fixed64Kind:
 		{
-			baseType = "int64"
+			return "int64"
 		}
 	case protoreflect.Uint64Kind:
 		{
-			baseType = "uint64"
+			return "uint64"
 		}
 	case protoreflect.FloatKind:
 		{
-			baseType = "float32"
+			return "float32"
 		}
 	case protoreflect.DoubleKind:
 		{
-			baseType = "float64"
+			return "float64"
 		}
 	case protoreflect.StringKind:
 		{
-			baseType = "string"
+			return "string"
 		}
 	case protoreflect.BytesKind:
 		{
@@ -850,28 +1056,36 @@ func getKind(fd protoreflect.FieldDescriptor) string {
 		}
 	case protoreflect.MessageKind:
 		{
-			message := fd.Message()
-			isExternalPackage, importPath := getImport(fd)
-			if !isExternalPackage || canExlcudeImport(fd) {
-				baseType = string(message.Name())
-				break
-			}
-			segement := strings.Split(importPath, "/")
-			baseType = fmt.Sprintf("%s.%s", segement[len(segement)-1], string(message.Name()))
-		}
-	case protoreflect.GroupKind:
-		{
-			return "interface{}"
+			return getTypeName(fd, fd.Message())
 		}
 	default:
 		{
-			return ""
+			return "interface{}"
 		}
 	}
-
-	return prefix + baseType
 }
 
+// getSize returns the encoded length of a value of kind k, or 0 if it depends on
+// the value.
+func getSize(k protoreflect.Kind) int {
+	switch k {
+	case protoreflect.BoolKind:
+		{
+			return 1
+		}
+	case protoreflect.Fixed32Kind, protoreflect.Sfixed32Kind, protoreflect.FloatKind:
+		{
+			return 4
+		}
+	case protoreflect.Fixed64Kind, protoreflect.Sfixed64Kind, protoreflect.DoubleKind:
+		{
+			return 8
+		}
+	}
+	return 0
+}
+
+// getReflectedKind returns the kind of the Go type for a protobuf type.
 func getReflectedKind(k protoreflect.Kind) reflect.Kind {
 	switch k {
 	case protoreflect.BoolKind:
@@ -901,6 +1115,8 @@ func getReflectedKind(k protoreflect.Kind) reflect.Kind {
 	}
 }
 
+// toGoName returns a name with an upper-case letter in place of every
+// underscore or dot.
 func toGoName(s string) string {
 	if s == "" {
 		return ""
@@ -920,6 +1136,20 @@ func toGoName(s string) string {
 	return strings.Join(segments, "")
 }
 
+// toFieldName returns the name of a field in Go. Names of generated methods get an
+// underscore at the end.
+func toFieldName(s string) string {
+	name := toGoName(s)
+	switch name {
+	case "Encode", "Decode", "Init", "Type", "IsZero":
+		{
+			return name + "_"
+		}
+	}
+	return name
+}
+
+// StringToGoByteArray returns Go code for a slice with the bytes of str.
 func StringToGoByteArray(str string) string {
 	buffer := bytes.NewBufferString("[]byte {")
 	line := bytes.NewBufferString("")
@@ -940,6 +1170,7 @@ func StringToGoByteArray(str string) string {
 	return buffer.String()
 }
 
+// parseTemplates adds templates to t, or to a new template if t is nil.
 func parseTemplates(t *template.Template, templates ...string) (*template.Template, error) {
 	if len(templates) == 0 {
 		return nil, fmt.Errorf("template: no files named in call to ParseFiles")
@@ -960,6 +1191,8 @@ func parseTemplates(t *template.Template, templates ...string) (*template.Templa
 	return t, nil
 }
 
+// ExpandComments returns the names and values in the lines of a comment that
+// start with an at sign.
 func ExpandComments(comment string) [][2]string {
 	lines := strings.FieldsFunc(comment, func(r rune) bool {
 		return r == '\r' || r == '\n'
@@ -980,6 +1213,7 @@ func ExpandComments(comment string) [][2]string {
 	return out
 }
 
+// Trim removes spaces around str.
 func Trim(str string) string {
 	out := strings.TrimRightFunc(str, func(r rune) bool {
 		return r == ' ' || r == '\r'
@@ -989,6 +1223,8 @@ func Trim(str string) string {
 	return out
 }
 
+// GetComments returns the comments in front of the declarations of a file, by
+// the path of the declaration.
 func GetComments(protodesc *descriptorpb.FileDescriptorProto, file linker.File) map[string]string {
 	out := make(map[string]string)
 	for _, i := range protodesc.SourceCodeInfo.Location {

@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// UnZipDump extracts the include directory of a zip file to path.
 func UnZipDump(path string, r io.ReaderAt, l int64) error {
 	reader, err := zip.NewReader(r, l)
 	if err != nil {

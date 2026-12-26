@@ -10,17 +10,25 @@ import (
 )
 
 var (
-	ErrNoFiles   = errors.New("no files provided")
-	ErrNoOutput  = errors.New("output directory not specified")
+	// ErrNoFiles is returned if there are no files to compile.
+	ErrNoFiles = errors.New("no files provided")
+	// ErrNoOutput is returned if there is no output directory.
+	ErrNoOutput = errors.New("output directory not specified")
+	// ErrBatchFail is returned if at least one file could not be compiled.
 	ErrBatchFail = errors.New("batch compilation failed")
 )
 
+// Compile is the command that compiles protobuf files to Go.
 type Compile struct {
-	Files  []string `long:"--file" short:"-f" help:"a list of files to be compiled like: -f a.proto -f b.proto"`
-	Output string   `long:"--out" short:"-o" help:"output directory where the compiled files should be saved"`
-	Help   bool     `long:"help" help:"shows help"`
+	// Files lists the paths of the protobuf files.
+	Files []string `long:"--file" short:"-f" help:"a list of files to be compiled like: -f a.proto -f b.proto"`
+	// Output is the directory for the generated files.
+	Output string `long:"--out" short:"-o" help:"output directory where the compiled files should be saved"`
+	// Help shows the help.
+	Help bool `long:"help" help:"shows help"`
 }
 
+// Run compiles the files.
 func (c *Compile) Run() error {
 	if c.Help {
 		flaggy.PrintHelp()
@@ -39,6 +47,7 @@ func (c *Compile) Run() error {
 	return c.compileFiles()
 }
 
+// validate returns an error if a file or the output directory cannot be used.
 func (c *Compile) validate() error {
 	if len(c.Files) == 0 {
 		return ErrNoFiles
@@ -61,10 +70,14 @@ func (c *Compile) validate() error {
 	return nil
 }
 
+// checkPrerequisites returns an error if a tool that formats Go code is
+// missing.
 func (c *Compile) checkPrerequisites() error {
 	return CheckTools([]string{"gofmt", "goimports"})
 }
 
+// compileFiles compiles every file. It continues after an error and returns all
+// errors.
 func (c *Compile) compileFiles() error {
 	var errors []error
 
@@ -81,6 +94,7 @@ func (c *Compile) compileFiles() error {
 	return nil
 }
 
+// compileFile compiles a file and runs the templates of its services.
 func (c *Compile) compileFile(protoPath string) error {
 	ast, err := CompileFile(protoPath, "", c.Output, nil)
 	if err != nil {
@@ -90,6 +104,8 @@ func (c *Compile) compileFile(protoPath string) error {
 	return c.processCodeGeneration(ast)
 }
 
+// processCodeGeneration runs the templates that the services of the files ask
+// for.
 func (c *Compile) processCodeGeneration(ast *compiler.AST) error {
 	for _, file := range ast.Files {
 		outputDir := c.Output

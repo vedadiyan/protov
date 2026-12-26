@@ -96,11 +96,9 @@ return nil
 {{- end}}
 
 {{- define "DecodeMessage"}}
-value := new({{.BaseType}})
-value.Init()
-if err := protolizer.StaticCodec().UnmarshalFromBuffer(value, buffer); err != nil {
-    return err
-}     
-x.{{.Name}} = value    
-return nil
+if x.{{.Name}} == nil {
+    x.{{.Name}} = new({{.BaseType}})
+    x.{{.Name}}.Init()
+}
+return protolizer.StaticCodec().UnmarshalFromBuffer(x.{{.Name}}, buffer)
 {{- end}}

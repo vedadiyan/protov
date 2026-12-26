@@ -1,0 +1,24 @@
+syntax = "proto3";
+package all;
+option go_package = "gen/all";
+enum Status { UNKNOWN = 0; OK = 1; }
+message Item { int64 id = 1; string name = 2; }
+message All {
+  bool a = 1; int32 b = 2; sint32 c = 3; sint64 d = 4; uint32 e = 5; uint64 f = 6; int64 g = 7;
+  fixed32 h = 8; fixed64 i = 9; sfixed32 j = 10; sfixed64 k = 11; float l = 12; double m = 13;
+  string n = 14; bytes o = 15; Status p = 16; Item q = 17;
+  repeated bool ra = 21; repeated int32 rb = 22; repeated sint32 rc = 23; repeated sint64 rd = 24; repeated uint32 re = 25; repeated uint64 rf = 26; repeated int64 rg = 27;
+  repeated fixed32 rh = 28; repeated fixed64 ri = 29; repeated sfixed32 rj = 30; repeated sfixed64 rk = 31; repeated float rl = 32; repeated double rm = 33;
+  repeated string rn = 34; repeated bytes ro = 35; repeated Status rp = 36; repeated Item rq = 37;
+  optional bool oa = 41; optional int32 ob = 42; optional uint32 oe = 45; optional float ol = 52; optional double om = 53; optional string on = 54; optional bytes oo = 55; optional Status op = 56; optional Item oq = 57;
+  map<string,string> ma = 61; map<int32,string> mb = 62; map<string,int64> mc = 63; map<uint32,double> md = 64; map<string,Item> me = 65; map<bool,bytes> mf = 66; map<sint64,float> mg = 67; map<fixed32,Status> mh = 68; map<string,bool> mi = 69; map<string,uint64> mj = 70;
+}
+message Names {
+  string type = 1; string encode = 2; string decode = 3; string init = 4; string is_zero = 5;
+  enum Inner { NONE = 0; MINUS = -1; }
+  Inner inner = 6;
+  Names self = 7;
+  repeated Names list = 8;
+  map<string, Names> map = 9;
+  oneof choice { string text = 10; int32 number = 11; }
+}

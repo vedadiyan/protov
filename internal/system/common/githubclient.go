@@ -9,19 +9,29 @@ import (
 	"time"
 )
 
+// REPO is the address of the latest release of a repository.
 const REPO = "https://api.github.com/repos/%s/%s/releases/latest"
 
+// Assets lists the files of a release.
 type Assets []Asset
+
+// Release is the address of a file of a release.
 type Release string
 
+// GithubReposResponse is the part of a release that is used here.
 type GithubReposResponse struct {
+	// Assets lists the files of the release.
 	Assets Assets `json:"assets"`
 }
 
+// Asset is a file of a release.
 type Asset struct {
+	// BrowserDownloadURL is the address of the file.
 	BrowserDownloadURL Release `json:"browser_download_url"`
 }
 
+// Download starts a download. It returns the size of the file and its content,
+// which must be closed.
 func (r Release) Download() (int64, io.ReadCloser, error) {
 	req, err := http.NewRequest(http.MethodGet, string(r), http.NoBody)
 	if err != nil {
@@ -37,6 +47,7 @@ func (r Release) Download() (int64, io.ReadCloser, error) {
 	return res.ContentLength, res.Body, nil
 }
 
+// LatestTag returns the latest release of a repository.
 func LatestTag(owner string, repo string) (*GithubReposResponse, error) {
 	ctx, cancel := context.WithTimeout(context.TODO(), time.Second*30)
 	defer cancel()

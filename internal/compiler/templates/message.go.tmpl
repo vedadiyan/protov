@@ -15,7 +15,9 @@ type {{.Name}} struct {
 {{- define "MessageMethods"}}
 func (x *{{.Name}}) Init() {
     {{- range $index, $f := .Fields }}
-        {{ if $f.HasDefault}} x.{{$f.Name}} = {{$f.Default}} {{ end }}
+        {{- if $f.HasDefault}}
+            {{template "InitField" $f}}
+        {{- end }}
     {{- end}}
 }
 
@@ -28,4 +30,15 @@ func (x *{{.Name}}) Type() metadata.Type {
 func init() {
     metadata.RegisterTypeAs[{{.Name}}]("{{.TypeName}}")
 }
+{{- end}}
+
+{{- define "InitField"}}
+    {{- if and .Optional (ne .Kind 17)}}
+        {
+            value := {{.BaseType}}({{.Default}})
+            x.{{.Name}} = &value
+        }
+    {{- else}}
+        x.{{.Name}} = {{.BaseType}}({{.Default}})
+    {{- end}}
 {{- end}}

@@ -1,0 +1,129 @@
+package generated
+
+import (
+	"math"
+	"reflect"
+	"testing"
+
+	"gen/all"
+	"gen/defs"
+	common "gen/my-common"
+	"gen/p2"
+
+	"github.com/vedadiyan/protolizer"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+func TestRoundTrip(t *testing.T) {
+	item := all.Item{Id: -1, Name: "n"}
+	in := &all.All{
+		A: true, B: -1, C: -2, D: -3, E: 4, F: 5, G: -6, H: 7, I: 8, J: -9, K: -10, L: 1.5, M: 2.5,
+		N: "n", O: []byte("o"), P: all.Status_OK, Q: &item,
+		Ra: []bool{true, false}, Rb: []int{1, -300}, Rc: []int{-1, 2}, Rd: []int64{-3, 4}, Re: []uint{5, 600},
+		Rf: []uint64{math.MaxUint64}, Rg: []int64{math.MinInt64}, Rh: []int{1}, Ri: []int64{2}, Rj: []int{-3},
+		Rk: []int64{-4}, Rl: []float32{1.5, 2}, Rm: []float64{2.5, 3}, Rn: []string{"", "x"},
+		Ro: [][]byte{[]byte("a"), {}}, Rp: []all.Status{all.Status_OK, all.Status_UNKNOWN}, Rq: []all.Item{item, {}},
+		Oa: ptr(false), Ob: ptr(0), Oe: ptr(uint(0)), Ol: ptr(float32(0)), Om: ptr(0.0), On: ptr(""), Oo: []byte{},
+		Op: ptr(all.Status_UNKNOWN), Oq: &all.Item{},
+		Ma: map[string]string{"a": "", "": "b"}, Mb: map[int]string{-1: "x"}, Mc: map[string]int64{"k": -1},
+		Md: map[uint]float64{1: 2}, Me: map[string]*all.Item{"k": &item}, Mf: map[bool][]byte{true: []byte("b")},
+		Mg: map[int64]float32{-5: 1}, Mh: map[int]all.Status{1: all.Status_OK}, Mi: map[string]bool{"k": true},
+		Mj: map[string]uint64{"k": math.MaxUint64},
+	}
+	data, err := protolizer.StaticCodec().Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &all.All{N: "old", Rb: []int{9}, Ma: map[string]string{"old": "old"}}
+	for range 2 {
+		if err := protolizer.StaticCodec().Unmarshal(data, out); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(in, out) {
+			t.Fatalf("got %+v, want %+v", out, in)
+		}
+	}
+}
+
+func TestNames(t *testing.T) {
+	in := &all.Names{Type_: "t", Encode_: "e", Decode_: "d", Init_: "i", IsZero_: "z", Inner: all.Inner_MINUS,
+		Self: &all.Names{Number: 1}, List: []all.Names{{Text: "x"}}, Map: map[string]*all.Names{"k": {Type_: "y"}}}
+	data, err := protolizer.StaticCodec().Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := new(all.Names)
+	if err := protolizer.StaticCodec().Unmarshal(data, out); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(in, out) {
+		t.Fatalf("got %+v, want %+v", out, in)
+	}
+}
+
+func TestDefaults(t *testing.T) {
+	out := new(defs.D)
+	if err := protolizer.StaticCodec().Unmarshal(nil, out); err != nil {
+		t.Fatal(err)
+	}
+	if out.A != 5 || out.B != `q"x` || !math.IsInf(float64(out.C), 1) || out.D != defs.Color_BLUE ||
+		string(out.E) != "ok" || !out.F || out.H != common.Level_HIGH || out.K != math.MaxUint64 {
+		t.Fatalf("got %+v", out)
+	}
+
+	out.A, out.B, out.F = 0, "", false
+	data, err := protolizer.StaticCodec().Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := new(defs.D)
+	if err := protolizer.StaticCodec().Unmarshal(data, again); err != nil {
+		t.Fatal(err)
+	}
+	if again.A != 0 || again.B != "" || again.F {
+		t.Fatalf("zero values were replaced by defaults: %+v", again)
+	}
+
+	optional := new(p2.P)
+	optional.Init()
+	if *optional.A != 7 || *optional.E != "hi" || string(optional.D) != "z" {
+		t.Fatalf("got %+v", optional)
+	}
+}
+
+func TestDecode(t *testing.T) {
+	tests := []struct {
+		name  string
+		input []byte
+		want  *all.All
+	}{
+		{"map value before key", []byte{0xea, 3, 6, 0x12, 1, 'v', 0x0a, 1, 'k'}, &all.All{Ma: map[string]string{"k": "v"}}},
+		{"map entry without key and value", []byte{0xea, 3, 0}, &all.All{Ma: map[string]string{"": ""}}},
+		{"map entry with an unknown field", []byte{0xea, 3, 5, 0x18, 1, 0x0a, 1, 'k'}, &all.All{Ma: map[string]string{"k": ""}}},
+		{"map entries split by another field", []byte{0xea, 3, 3, 0x0a, 1, 'k', 0x08, 1, 0xea, 3, 3, 0x0a, 1, 'l'}, &all.All{A: true, Ma: map[string]string{"k": "", "l": ""}}},
+		{"numbers that are not packed", []byte{0xb0, 1, 1, 0xb0, 1, 2}, &all.All{Rb: []int{1, 2}}},
+		{"message in two parts", []byte{0x8a, 1, 2, 0x08, 1, 0x8a, 1, 3, 0x12, 1, 'n'}, &all.All{Q: &all.Item{Id: 1, Name: "n"}}},
+		{"broken item in a list of strings", []byte{0x92, 2, 5}, nil},
+		{"broken item in a list of messages", []byte{0xaa, 2, 2, 0x12, 9}, nil},
+		{"broken entry in a map", []byte{0xea, 3, 3, 0x0a, 9, 1}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := new(all.All)
+			err := protolizer.StaticCodec().Unmarshal(tt.input, out)
+			if tt.want == nil {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(out, tt.want) {
+				t.Fatalf("got %+v, want %+v", out, tt.want)
+			}
+		})
+	}
+}

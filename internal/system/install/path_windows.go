@@ -9,6 +9,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+// EnsureInUserPath adds protoPath to the search path of the user in the
+// registry.
 func EnsureInUserPath(protoPath string) error {
 	val, err := registry.OpenKey(registry.CURRENT_USER, "Environment", registry.QWORD)
 	if err != nil {
