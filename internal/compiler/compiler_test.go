@@ -238,7 +238,7 @@ func TestMarshalTag(t *testing.T) {
 
 // protolizerVersion is the version that generated code is tested with, unless
 // protolizer is in the workspace.
-const protolizerVersion = "v1.1.0"
+const protolizerVersion = "v1.3.0"
 
 // TestGeneratedCode compiles generated code and runs the tests in testdata with it.
 func TestGeneratedCode(t *testing.T) {

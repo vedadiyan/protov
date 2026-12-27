@@ -1,5 +1,5 @@
 {{- define "DecodeMethod"}}
-func (x *{{.Name}}) Decode(field *metadata.Field, buffer *bytes.Buffer) error {
+func (x *{{.Name}}) Decode(field *metadata.Field, data []byte, depth int) ([]byte, error) {
     switch field.Tags.Protobuf.FieldNum {
         {{- range $field := .Fields}}
             case {{ $field.FieldNum }}: {
@@ -7,98 +7,59 @@ func (x *{{.Name}}) Decode(field *metadata.Field, buffer *bytes.Buffer) error {
             }
         {{- end }}   
         default: {
-            return fmt.Errorf("invalid field")
+            return nil, fmt.Errorf("invalid field")
         }     
     }    
 }
 {{- end}}
 
 {{- define "DecodeField"}}
-    {{- if eq .Kind 1}}
-        {{template "DecodeBool" .}}
-    {{- else if or (eq .Kind 2) (eq .Kind 3) (eq .Kind 4) (eq .Kind 5) (eq .Kind 6)}}
-        {{template "DecodeSignedNumber" .}}
-    {{- else if or (eq .Kind 7) (eq .Kind 8) (eq .Kind 9) (eq .Kind 10) (eq .Kind 11)}}
-        {{template "DecodeUnsignedNumber" .}}
-    {{- else if eq .Kind 13}}
-        {{template "DecodeFloat32" .}}
-    {{- else if eq .Kind 14}}
-        {{template "DecodeFloat64" .}}
-    {{- else if eq .Kind 17}}
+    {{- if and (eq .Kind 17) (ne .Index 8)}}
         {{template "DecodeRepeated" .}}
     {{- else if eq .Kind 21}}
         {{template "DecodeMap" .}}
-    {{- else if eq .Kind 24}}
-        {{template "DecodeString" .}}
     {{- else if eq .Kind 25}}
-        {{template "DecodeMessage" .}}
+        if x.{{.Name}} == nil {
+            x.{{.Name}} = new({{.BaseType}})
+            x.{{.Name}}.Init()
+        }
+        return protolizer.StaticCodec().ReadMessage(data, x.{{.Name}}, depth)
     {{- else}}
-        return fmt.Errorf("unsupported field type {{.Kind}}")
+        {{template "ReadValue" .Value}}
+        x.{{.Name}} = {{if and .Optional (ne .Kind 17)}}&{{end}}value
+        return data, nil
     {{- end}}
 {{- end}}
 
-{{- define "DecodeBool"}}
-value, err := pdk.BoolDecode(buffer)
-if err != nil {
-    return err
-} 
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}value
-return nil
-{{- end}}
-
-{{- define "DecodeSignedNumber"}}
-value, err := pdk.SignedNumberDecoder(field.Tags.Protobuf.WireType, buffer)
-if err != nil {
-    return err
-} 
-val := {{.BaseType}}(value)
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}val
-return nil
-{{- end}}
-
-{{- define "DecodeUnsignedNumber"}}
-value, err := pdk.UnsignedNumberDecoder(field.Tags.Protobuf.WireType, buffer)
-if err != nil {
-    return err
-} 
-val := {{.BaseType}}(value)
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}val
-return nil
-{{- end}}
-
-{{- define "DecodeFloat32"}}
-value, err := pdk.Float32Decode(buffer)
-if err != nil {
-    return err
-} 
-val := {{.BaseType}}(value)
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}val
-return nil
-{{- end}}
-
-{{- define "DecodeFloat64"}}
-value, err := pdk.Float64Decode(buffer)
-if err != nil {
-    return err
-}
-val := {{.BaseType}}(value)
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}val
-return nil
-{{- end}}
-
-{{- define "DecodeString"}}
-value, err := pdk.StringDecode(buffer)
-if err != nil {
-    return err
-} 
-x.{{.Name}} = {{- if eq .Optional true}}&{{end}}value
-return nil
-{{- end}}
-
-{{- define "DecodeMessage"}}
-if x.{{.Name}} == nil {
-    x.{{.Name}} = new({{.BaseType}})
-    x.{{.Name}}.Init()
-}
-return protolizer.StaticCodec().UnmarshalFromBuffer(x.{{.Name}}, buffer)
+{{- /* ReadValue reads a single value that is not a message, and removes it from data. It is
+used for fields, items, keys and values. */ -}}
+{{- define "ReadValue"}}
+    {{- if eq .Kind 1}}
+        bits, rest, err := pdk.ReadUvarint(data)
+    {{- else if and (ge .Kind 2) (le .Kind 11)}}
+        bits, rest, err := pdk.ReadNumber({{.WireType}}, data)
+    {{- else if eq .Kind 13}}
+        value, rest, err := pdk.ReadFloat32(data)
+    {{- else if eq .Kind 14}}
+        value, rest, err := pdk.ReadFloat64(data)
+    {{- else if eq .Kind 17}}
+        value, rest, err := pdk.ReadBytes(data)
+    {{- else if eq .Kind 24}}
+        content, rest, err := pdk.ReadBytes(data)
+    {{- else}}
+        return nil, fmt.Errorf("unsupported type {{.Kind}}")
+    {{- end}}
+    if err != nil {
+        return nil, err
+    }
+    data = rest
+    {{- if eq .Kind 1}}
+        value := bits != 0
+    {{- else if and (ge .Kind 2) (le .Kind 6)}}
+        value := {{.Type}}(pdk.ToSigned({{.WireType}}, bits))
+    {{- else if and (ge .Kind 7) (le .Kind 11)}}
+        value := {{.Type}}(bits)
+    {{- else if eq .Kind 24}}
+        value := string(content)
+    {{- end}}
 {{- end}}

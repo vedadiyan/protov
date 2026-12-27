@@ -1,11 +1,11 @@
 {{- define "DecodeMap"}}
 if x.{{.Name}} == nil {
-    x.{{.Name}} = make({{.Type}}, pdk.CountEntries(field.Tag, buffer.Bytes()))
+    x.{{.Name}} = make({{.Type}}, pdk.CountEntries(field.Tag, data))
 }
 for {
-    data, err := pdk.BytesDecode(buffer)
+    entry, next, err := pdk.ReadBytes(data)
     if err != nil {
-        return err
+        return nil, err
     }
     var key {{.KeyBaseType}}
     {{- if eq .Index 25}}
@@ -15,116 +15,38 @@ for {
     var item {{.IndexBaseType}}
     {{- end}}
 
-    // The buffer is limited to the entry while it is decoded.
-    rest := *buffer
-    *buffer = *bytes.NewBuffer(data)
-    for buffer.Len() != 0 {
-        number, wireType, err := pdk.TagDecode(buffer)
+    for len(entry) != 0 {
+        number, wireType, data, err := pdk.ReadTag(entry)
         if err != nil {
-            return err
+            return nil, err
         }
         switch {
-        case number == 1 && wireType == pdk.WireType(field.KeyTag[0]&7): {
-            {{template "DecodeMapKey" .}}
+        case number == 1 && wireType == pdk.TagWireType(field.KeyTag[0]): {
+            {{template "ReadValue" .MapKey}}
+            key, entry = value, data
         }
-        case number == 2 && wireType == pdk.WireType(field.ValueTag[0]&7): {
-            {{template "DecodeMapValue" .}}
+        case number == 2 && wireType == pdk.TagWireType(field.ValueTag[0]): {
+            {{- if eq .Index 25}}
+            if entry, err = protolizer.StaticCodec().ReadMessage(data, item, depth); err != nil {
+                return nil, err
+            }
+            {{- else}}
+            {{template "ReadValue" .MapValue}}
+            item, entry = value, data
+            {{- end}}
         }
         default: {
-            if err := pdk.Skip(buffer, number, wireType); err != nil {
-                return err
+            if entry, err = pdk.SkipValue(data, number, wireType); err != nil {
+                return nil, err
             }
         }
         }
     }
-    *buffer = rest
     x.{{.Name}}[key] = item
 
-    if !bytes.HasPrefix(buffer.Bytes(), field.Tag) {
-        return nil
+    if !pdk.HasTag(next, field.Tag) {
+        return next, nil
     }
-    buffer.Next(len(field.Tag))
+    data = next[len(field.Tag):]
 }
-{{- end}}
-
-{{- define "DecodeMapKey"}}
-    {{- if eq .Key 1}}
-        value, err := pdk.BoolDecode(buffer)
-        if err != nil {
-            return err
-        }
-        key = value
-    {{- else if or (eq .Key 2) (eq .Key 3) (eq .Key 4) (eq .Key 5) (eq .Key 6)}}
-        value, err := pdk.SignedNumberDecoder(field.Tags.MapKey, buffer)
-        if err != nil {
-            return err
-        }
-        key = {{.KeyBaseType}}(value)
-    {{- else if or (eq .Key 7) (eq .Key 8) (eq .Key 9) (eq .Key 10) (eq .Key 11)}}
-        value, err := pdk.UnsignedNumberDecoder(field.Tags.MapKey, buffer)
-        if err != nil {
-            return err
-        }
-        key = {{.KeyBaseType}}(value)
-    {{- else if eq .Key 24}}
-        value, err := pdk.StringDecode(buffer)
-        if err != nil {
-            return err
-        }
-        key = value
-    {{- else}}
-        return fmt.Errorf("unsupported key type %T", key)
-    {{- end}}
-{{- end}}
-
-{{- define "DecodeMapValue"}}
-    {{- if eq .Index 1}}
-        value, err := pdk.BoolDecode(buffer)
-        if err != nil {
-            return err
-        }
-        item = value
-    {{- else if or (eq .Index 2) (eq .Index 3) (eq .Index 4) (eq .Index 5) (eq .Index 6)}}
-        value, err := pdk.SignedNumberDecoder(field.Tags.MapValue, buffer)
-        if err != nil {
-            return err
-        }
-        item = {{.IndexBaseType}}(value)
-    {{- else if or (eq .Index 7) (eq .Index 8) (eq .Index 9) (eq .Index 10) (eq .Index 11)}}
-        value, err := pdk.UnsignedNumberDecoder(field.Tags.MapValue, buffer)
-        if err != nil {
-            return err
-        }
-        item = {{.IndexBaseType}}(value)
-    {{- else if eq .Index 13}}
-        value, err := pdk.Float32Decode(buffer)
-        if err != nil {
-            return err
-        }
-        item = value
-    {{- else if eq .Index 14}}
-        value, err := pdk.Float64Decode(buffer)
-        if err != nil {
-            return err
-        }
-        item = value
-    {{- else if eq .Index 17}}
-        value, err := pdk.BytesDecode(buffer)
-        if err != nil {
-            return err
-        }
-        item = value
-    {{- else if eq .Index 24}}
-        value, err := pdk.StringDecode(buffer)
-        if err != nil {
-            return err
-        }
-        item = value
-    {{- else if eq .Index 25}}
-        if err := protolizer.StaticCodec().UnmarshalFromBuffer(item, buffer); err != nil {
-            return err
-        }
-    {{- else}}
-        return fmt.Errorf("unsupported value type %T", item)
-    {{- end}}
 {{- end}}

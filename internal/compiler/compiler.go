@@ -95,6 +95,19 @@ type (
 		Size int
 	}
 
+	// Value is a single value: a field, an item of a list, or the key or the value of
+	// an entry in a map.
+	Value struct {
+		// Name is the Go code that gives the value when it is encoded.
+		Name string
+		// Type is the type in Go, without a pointer.
+		Type string
+		// Kind is the kind of the value. It is reflect.Array for bytes.
+		Kind reflect.Kind
+		// WireType is the Go code that gives the wire type.
+		WireType string
+	}
+
 	// EnumValue is a value of an enum.
 	EnumValue struct {
 		// Name is the name of the value.
@@ -581,6 +594,30 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 	}
 
 	return out, nil
+}
+
+// Value returns the value of a field that is neither a list nor a map.
+func (f *Field) Value() Value {
+	out := Value{Name: "x." + f.Name, Type: f.BaseType, Kind: f.Kind, WireType: "field.Tags.Protobuf.WireType"}
+	if f.Optional && f.Kind != reflect.Array && f.Kind != reflect.Struct {
+		out.Name = "*" + out.Name
+	}
+	return out
+}
+
+// Item returns the items of a list.
+func (f *Field) Item() Value {
+	return Value{Name: "value", Type: f.BaseType, Kind: f.Index, WireType: "field.Tags.Protobuf.WireType"}
+}
+
+// MapKey returns the keys of a map.
+func (f *Field) MapKey() Value {
+	return Value{Name: "key", Type: f.KeyBaseType, Kind: f.Key, WireType: "field.Tags.MapKey"}
+}
+
+// MapValue returns the values of a map.
+func (f *Field) MapValue() Value {
+	return Value{Name: "value", Type: f.IndexBaseType, Kind: f.Index, WireType: "field.Tags.MapValue"}
 }
 
 // getAllEnums returns the enums of a file, including those that are declared in

@@ -1,115 +1,23 @@
 {{- define "EncodeRepeated"}}
-    {{- if eq .Index 8}}
-        {{template "EncodeBytes" .}}
-    {{- else if eq .Index 1}}
-        {{template "EncodeRepeatedBool" .}}
-    {{- else if or (eq .Index 2) (eq .Index 3) (eq .Index 4) (eq .Index 5) (eq .Index 6)}}
-        {{template "EncodeRepeatedSigned" .}}
-    {{- else if or (eq .Index 7) (eq .Index 9) (eq .Index 10) (eq .Index 11)}}
-        {{template "EncodeRepeatedUnsigned" .}}
-    {{- else if eq .Index 13}}
-        {{template "EncodeRepeatedFloat32" .}}
-    {{- else if eq .Index 14}}
-        {{template "EncodeRepeatedFloat64" .}}
-    {{- else if eq .Index 17}}
-        {{template "EncodeRepeatedBytes" .}}
-    {{- else if eq .Index 24}}
-        {{template "EncodeRepeatedString" .}}
-    {{- else if eq .Index 25}}
-        {{template "EncodeRepeatedMessage" .}}
+    {{- if .Size}}
+        out = pdk.AppendUvarint(out, uint64(len(x.{{.Name}})*{{.Size}}))
+        for _, value := range x.{{.Name}} {
+            {{template "AppendValue" .Item}}
+        }
+    {{- else if le .Index 11}}
+        start := len(out)
+        out = append(out, 0)
+        for _, value := range x.{{.Name}} {
+            {{template "AppendValue" .Item}}
+        }
+        out = pdk.AppendLength(out, start)
     {{- else}}
-        return fmt.Errorf("unsupported index type %T", x.{{.Name}})
+        for i := range x.{{.Name}} {
+            if i != 0 {
+                out = append(out, field.Tag...)
+            }
+            value := {{if eq .Index 25}}&{{end}}x.{{.Name}}[i]
+            {{template "AppendValue" .Item}}
+        }
     {{- end}}
-{{- end}}
-
-{{- define "EncodeBytes"}}
-pdk.BytesInlineEncode(x.{{.Name}}, buffer)
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedBool"}}
-pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})), buffer)
-for _, value := range x.{{.Name}} {
-    pdk.BoolInlineEncode(value, buffer)
-}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedSigned"}}
-{{- if .Size}}
-pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*{{.Size}}), buffer)
-for _, value := range x.{{.Name}} {
-    pdk.SignedNumberInlineEncoder(int64(value), field.Tags.Protobuf.WireType, buffer)
-}
-{{- else}}
-innerBuffer := memory.Alloc(0)
-for _, value := range x.{{.Name}} {
-    pdk.SignedNumberInlineEncoder(int64(value), field.Tags.Protobuf.WireType, innerBuffer)
-}
-pdk.BufferInlineEncode(innerBuffer, buffer)
-memory.Dealloc(innerBuffer)
-{{- end}}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedUnsigned"}}
-innerBuffer := memory.Alloc(0)
-for _, value := range x.{{.Name}} {
-    pdk.UvarintInlineEncode(uint64(value), innerBuffer)
-}
-pdk.BufferInlineEncode(innerBuffer, buffer)
-memory.Dealloc(innerBuffer)
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedFloat32"}}
-pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*4), buffer)
-for _, value := range x.{{.Name}} {
-    pdk.Float32InlineEncode(value, buffer)
-}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedFloat64"}}
-pdk.UvarintInlineEncode(uint64(len(x.{{.Name}})*8), buffer)
-for _, value := range x.{{.Name}} {
-    pdk.Float64InlineEncode(value, buffer)
-}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedBytes"}}
-for i, value := range x.{{.Name}} {
-    if i != 0 {
-        buffer.Write(field.Tag)
-    }
-    pdk.BytesInlineEncode(value, buffer)
-}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedString"}}
-for i, value := range x.{{.Name}} {
-    if i != 0 {
-        buffer.Write(field.Tag)
-    }
-    pdk.StringInlineEncode(value, buffer)
-}
-return nil
-{{- end}}
-
-{{- define "EncodeRepeatedMessage"}}
-for i := range x.{{.Name}} {
-    if i != 0 {
-        buffer.Write(field.Tag)
-    }
-    data, err := protolizer.StaticCodec().InlineMarshal(&x.{{.Name}}[i])
-    if err != nil {
-        memory.Dealloc(data)
-        return err
-    }
-    pdk.BufferInlineEncode(data, buffer)
-    memory.Dealloc(data)
-}
-return nil
 {{- end}}

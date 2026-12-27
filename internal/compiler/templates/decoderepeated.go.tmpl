@@ -1,157 +1,31 @@
 {{- define "DecodeRepeated"}}
-    {{- if eq .Index 8}}
-        {{template "DecodeBytes" .}}
-    {{- else if eq .Index 1}}
-        {{template "DecodeRepeatedBool" .}}
-    {{- else if or (eq .Index 2) (eq .Index 3) (eq .Index 4) (eq .Index 5) (eq .Index 6)}}
-        {{template "DecodeRepeatedSigned" .}}
-    {{- else if or (eq .Index 7) (eq .Index 9) (eq .Index 10) (eq .Index 11)}}
-        {{template "DecodeRepeatedUnsigned" .}}
-    {{- else if eq .Index 13}}
-        {{template "DecodeRepeatedFloat32" .}}
-    {{- else if eq .Index 14}}
-        {{template "DecodeRepeatedFloat64" .}}
-    {{- else if eq .Index 17}}
-        {{template "DecodeRepeatedBytes" .}}
-    {{- else if eq .Index 24}}
-        {{template "DecodeRepeatedString" .}}
-    {{- else if eq .Index 25}}
-        {{template "DecodeRepeatedMessage" .}}
+    {{- if le .Index 14}}
+        x.{{.Name}} = slices.Grow(x.{{.Name}}, pdk.CountPacked(field.Tags.Protobuf.WireType, data))
+        for len(data) != 0 {
+            {{template "ReadValue" .Item}}
+            x.{{.Name}} = append(x.{{.Name}}, value)
+        }
+        return data, nil
     {{- else}}
-        return fmt.Errorf("unsupported index type %T", x.{{.Name}})
+        x.{{.Name}} = slices.Grow(x.{{.Name}}, pdk.CountEntries(field.Tag, data))
+        for {
+            {{- if eq .Index 25}}
+            x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}{})
+            value := &x.{{.Name}}[len(x.{{.Name}})-1]
+            value.Init()
+            rest, err := protolizer.StaticCodec().ReadMessage(data, value, depth)
+            if err != nil {
+                return nil, err
+            }
+            data = rest
+            {{- else}}
+            {{template "ReadValue" .Item}}
+            x.{{.Name}} = append(x.{{.Name}}, value)
+            {{- end}}
+            if !pdk.HasTag(data, field.Tag) {
+                return data, nil
+            }
+            data = data[len(field.Tag):]
+        }
     {{- end}}
-{{- end}}
-
-{{- define "DecodeBytes"}}
-value, err := pdk.BytesDecode(buffer)
-if err != nil {
-    return err
-}
-x.{{.Name}} = value
-return nil
-{{- end}}
-
-{{- define "GrowRepeated"}}
-data, err := pdk.BytesDecode(buffer)
-if err != nil {
-    return err
-}
-{{- if .Size}}
-x.{{.Name}} = slices.Grow(x.{{.Name}}, len(data)/{{.Size}})
-{{- else}}
-count := 0
-for _, b := range data {
-    if b < 0x80 {
-        count++
-    }
-}
-x.{{.Name}} = slices.Grow(x.{{.Name}}, count)
-{{- end}}
-packed := bytes.NewBuffer(data)
-{{- end}}
-
-{{- define "DecodeRepeatedBool"}}
-{{template "GrowRepeated" .}}
-for packed.Len() != 0 {
-    value, err := pdk.BoolDecode(packed)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}(value))
-}
-return nil
-{{- end}}
-
-{{- define "DecodeRepeatedSigned"}}
-{{template "GrowRepeated" .}}
-for packed.Len() != 0 {
-    value, err := pdk.SignedNumberDecoder(field.Tags.Protobuf.WireType, packed)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}(value))
-}
-return nil
-{{- end}}
-
-{{- define "DecodeRepeatedUnsigned"}}
-{{template "GrowRepeated" .}}
-for packed.Len() != 0 {
-    value, err := pdk.UnsignedNumberDecoder(field.Tags.Protobuf.WireType, packed)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}(value))
-}
-return nil
-{{- end}}
-
-{{- define "DecodeRepeatedFloat32"}}
-{{template "GrowRepeated" .}}
-for packed.Len() != 0 {
-    value, err := pdk.Float32Decode(packed)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}(value))
-}
-return nil
-{{- end}}
-
-{{- define "DecodeRepeatedFloat64"}}
-{{template "GrowRepeated" .}}
-for packed.Len() != 0 {
-    value, err := pdk.Float64Decode(packed)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}(value))
-}
-return nil
-{{- end}}
-
-{{- define "DecodeRepeatedBytes"}}
-x.{{.Name}} = slices.Grow(x.{{.Name}}, pdk.CountEntries(field.Tag, buffer.Bytes()))
-for {
-    value, err := pdk.BytesDecode(buffer)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, value)
-    if !bytes.HasPrefix(buffer.Bytes(), field.Tag) {
-        return nil
-    }
-    buffer.Next(len(field.Tag))
-}
-{{- end}}
-
-{{- define "DecodeRepeatedString"}}
-x.{{.Name}} = slices.Grow(x.{{.Name}}, pdk.CountEntries(field.Tag, buffer.Bytes()))
-for {
-    value, err := pdk.StringDecode(buffer)
-    if err != nil {
-        return err
-    }
-    x.{{.Name}} = append(x.{{.Name}}, value)
-    if !bytes.HasPrefix(buffer.Bytes(), field.Tag) {
-        return nil
-    }
-    buffer.Next(len(field.Tag))
-}
-{{- end}}
-
-{{- define "DecodeRepeatedMessage"}}
-x.{{.Name}} = slices.Grow(x.{{.Name}}, pdk.CountEntries(field.Tag, buffer.Bytes()))
-for {
-    x.{{.Name}} = append(x.{{.Name}}, {{.BaseType}}{})
-    value := &x.{{.Name}}[len(x.{{.Name}})-1]
-    value.Init()
-    if err := protolizer.StaticCodec().UnmarshalFromBuffer(value, buffer); err != nil {
-        return err
-    }
-    if !bytes.HasPrefix(buffer.Bytes(), field.Tag) {
-        return nil
-    }
-    buffer.Next(len(field.Tag))
-}
 {{- end}}

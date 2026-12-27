@@ -210,7 +210,7 @@ func (mi *ModuleInit) createDefaultConfig() *Config {
 				Mod:         "org/com/app",
 				GoVersion:   strings.TrimPrefix(runtime.Version(), "go"),
 				Dependencies: []string{
-					"github.com/vedadiyan/protolizer v1.1.0",
+					"github.com/vedadiyan/protolizer v1.3.0",
 				},
 				Environment: map[string]string{
 					"GOOS":   runtime.GOOS,

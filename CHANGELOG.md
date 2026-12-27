@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Breaking:** generated code needs Protolizer 1.3.0 or later. It works with `[]byte` instead of `*bytes.Buffer`, which makes encoding up to 40% faster. Generate existing code again.
+- One template each reads and writes a value, whether it is a field, an item of a list, or a part of a map entry.
+
+### Fixed
+
+- A message that contains itself leads to an error when it is encoded, instead of a crash.
+
 ## 1.0.0 - 2026-12-27
 
 ### Added
