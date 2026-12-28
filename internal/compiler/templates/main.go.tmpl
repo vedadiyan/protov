@@ -7,8 +7,12 @@
     package {{.PackageName}}
 
     import (
+        "context"
         "fmt"
         "math"
+        "os"
+        "path/filepath"
+        "plugin"
         "slices"
 
         "github.com/vedadiyan/protolizer"
@@ -29,6 +33,10 @@
 
     {{- range $enum := .Enums}}
         {{- template "Enum" $enum }}
+    {{- end}}
+
+    {{- if and .Plugins .Services}}
+        {{- template "Plugins" . }}
     {{- end}}
 
     {{- template "Service" . }}

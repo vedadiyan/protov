@@ -1,163 +1,109 @@
 {{- define "Service"}}
 {{- range $service := .Services }}
-  type {{$service.Name}}Headers = map[string][]string
+  {{- $name := $service.GoName}}
+  {{- $rpcOptions := rpcOptions $service.Rpcs}}
 
-  type {{$service.Name}}Transport[T any] = struct {
+  // {{$name}}Headers holds the headers of a request or a response.
+  type {{$name}}Headers = map[string][]string
+
+  // {{$name}}Transport is a request or a response with its headers.
+  type {{$name}}Transport[T any] = struct {
     Data T
-    Headers {{$service.Name}}Headers
+    Headers {{$name}}Headers
   }
 
-  type {{$service.Name}}ServiceOptions struct {
-    Options struct {
-      {{- template "parseMap" $service.Options }}
-    }
+  // {{$name}}ServiceOptions holds the options of the service {{$service.Name}}.
+  type {{$name}}ServiceOptions struct {
+    Options {{optionsType $service.Options}}
   }
 
-  type {{$service.Name}}RpcOptions struct {
+  // {{$name}}RpcOptions holds the options and the comments of a method, and the
+  // statuses of its errors by their patterns.
+  type {{$name}}RpcOptions struct {
     Name string
-    Options struct {
-      {{- template "parseMap" $service.RpcOptions }}
-    }
+    Errors map[string]int
+    Options {{optionsType $rpcOptions}}
   }
 
-  type {{$service.Name}}HandlerOptions struct{
-    ServiceOptions {{$service.Name}}ServiceOptions
-    RpcOptions {{$service.Name}}RpcOptions
+  // {{$name}}HandlerOptions holds what a server needs to know about a method.
+  type {{$name}}HandlerOptions struct{
+    ServiceOptions {{$name}}ServiceOptions
+    RpcOptions {{$name}}RpcOptions
   }
 
-  type {{$service.Name}}Server interface {
-    Start({{$service.Name}}ServiceOptions) error
+  // {{$name}}Server receives the requests of the service {{$service.Name}}. Handle connects
+  // a method, whose requests and responses are encoded messages.
+  type {{$name}}Server interface {
+    Start({{$name}}ServiceOptions) error
     Stop() error
-    Handle({{$service.Name}}HandlerOptions, func(context.Context, *{{$service.Name}}Transport[[]byte])(*{{$service.Name}}Transport[[]byte], error)) error
+    Handle({{$name}}HandlerOptions, func(context.Context, *{{$name}}Transport[[]byte])(*{{$name}}Transport[[]byte], error)) error
   }
 
-  type {{$service.Name}}Service interface {
+  // {{$name}}Service is what the service {{$service.Name}} does.
+  type {{$name}}Service interface {
       {{- range $rpc := $service.Rpcs}}
-      {{$rpc.Name}}(context.Context, *{{$service.Name}}Transport[*{{$rpc.Input}}], {{$service.Name}}RpcOptions) (*{{$service.Name}}Transport[*{{$rpc.Output}}], error)
+      {{$rpc.GoName}}(context.Context, *{{$name}}Transport[*{{$rpc.Input}}], {{$name}}RpcOptions) (*{{$name}}Transport[*{{$rpc.Output}}], error)
       {{- end }}
-  }        
+  }
 
-  func Get{{$service.Name}}ServiceOptions() *{{$service.Name}}ServiceOptions {
-      return &{{$service.Name}}ServiceOptions{ 
-        Options: struct { 
-          {{- template "parseMap" $service.Options }} 
-        } {
-            {{- template "parseMapValues" $service.Options }}
-          },
+  // Get{{$name}}ServiceOptions returns the options of the service {{$service.Name}}.
+  func Get{{$name}}ServiceOptions() *{{$name}}ServiceOptions {
+      return &{{$name}}ServiceOptions{
+        Options: {{optionsValue $service.Options $service.Options}},
       }
-    }
+  }
 
   {{- range $rpc := $service.Rpcs}}
-    func Get{{$service.Name}}{{$rpc.Name}}RpcOptions() *{{$service.Name}}RpcOptions {
-      return &{{$service.Name}}RpcOptions{ 
+
+    // Get{{$name}}{{$rpc.GoName}}RpcOptions returns the options of the method {{$rpc.Name}}.
+    func Get{{$name}}{{$rpc.GoName}}RpcOptions() *{{$name}}RpcOptions {
+      return &{{$name}}RpcOptions{
         Name: "{{$rpc.Name}}",
-        Options: struct { 
-          {{- template "parseMap" $rpc.Options }} 
-        } {
-            {{- template "parseMapValues" $rpc.Options }}
-          },
+        {{- if $rpc.Errors}}
+        Errors: map[string]int{
+          {{- range $rpc.Errors}}
+          {{printf "%q" .Pattern}}: {{.Status}},
+          {{- end}}
+        },
+        {{- end}}
+        Options: {{optionsValue $rpcOptions $rpc.Options}},
       }
     }
   {{- end }}
 
-  func Build{{$service.Name}}(server {{$service.Name}}Server, service {{$service.Name}}Service) {
+  // Build{{$name}} connects the methods of service to server.
+  func Build{{$name}}(server {{$name}}Server, service {{$name}}Service) error {
       {{- range $rpc := $service.Rpcs}}
-        {{$service.Name}}HandlerOptions := {{$service.Name}}HandlerOptions {
-          ServiceOptions: *Get{{$service.Name}}ServiceOptions(),
-          RpcOptions:  *Get{{$service.Name}}{{$rpc.Name}}RpcOptions(),
+      {
+        options := {{$name}}HandlerOptions {
+          ServiceOptions: *Get{{$name}}ServiceOptions(),
+          RpcOptions:  *Get{{$name}}{{$rpc.GoName}}RpcOptions(),
         }
-        if err := server.Handle({{$service.Name}}HandlerOptions, func(ctx context.Context, in *{{$service.Name}}Transport[[]byte])(*{{$service.Name}}Transport[[]byte], error) {
+        if err := server.Handle(options, func(ctx context.Context, in *{{$name}}Transport[[]byte])(*{{$name}}Transport[[]byte], error) {
           var req {{$rpc.Input}}
           if err := protolizer.StaticCodec().Unmarshal(in.Data, &req); err != nil {
             return nil, err
           }
-          res, err := service.{{$rpc.Name}}(ctx, &{{$service.Name}}Transport[*{{$rpc.Input}}] {&req, in.Headers} , {{$service.Name}}HandlerOptions.RpcOptions)
+          res, err := service.{{$rpc.GoName}}(ctx, &{{$name}}Transport[*{{$rpc.Input}}] {Data: &req, Headers: in.Headers}, options.RpcOptions)
+          if err != nil || res == nil {
+            return nil, err
+          }
+          out := &{{$name}}Transport[[]byte] {Headers: res.Headers}
+          if res.Data == nil {
+            return out, nil
+          }
+          out.Data, err = protolizer.StaticCodec().Marshal(res.Data)
           if err != nil {
             return nil, err
           }
-          out, err := protolizer.StaticCodec().Marshal(res.Data)
-          if err != nil {
-            return nil, err
-          }
-          return &{{$service.Name}}Transport[[]byte] {out, res.Headers}, nil
+          return out, nil
         }); err != nil {
-          panic(err)
+          return fmt.Errorf("{{$service.Name}}.{{$rpc.Name}}: %w", err)
         }
-        
+      }
       {{- end }}
+      return nil
   }
 
 {{- end }}
-{{- end }}
-
-{{- define "parseMap" -}}
-  {{- range $key, $value := . }}
-    {{- if eq (printf "%T" $value) "map[string]interface {}" }}
-      {{$key}} struct {
-        {{- template "parseMap" $value }}
-      }
-    {{- else if eq (printf "%T" $value) "[]interface {}" }}
-      {{$key}} []{{template "parseType" (index $value 0)}}
-    {{- else }}
-      {{- if eq (printf "%T" $value) "compiler.ByteString" }}
-         {{$key}} string
-      {{- else }}
-        {{$key}} {{(printf "%T" $value)}}
-      {{- end }}
-    {{- end }}
-  {{- end }}
-{{- end }}
-
-{{- define "parseType" -}}
-  {{- if eq (printf "%T" .) "map[string]interface {}" -}}
-    struct {
-      {{- template "parseMap" . }}
-    }
-  {{- else if eq (printf "%T" .) "compiler.ByteString" -}}
-    string
-  {{- else -}}
-    {{printf "%T" .}}
-  {{- end -}}
-{{- end }}
-
-{{- define "parseMapValues" -}}
-  {{- range $key, $value := . }}
-    {{- if eq (printf "%T" $value) "map[string]interface {}" }}
-       {{$key}}: struct {
-         {{- template "parseMap" $value }} 
-        } { 
-          {{- template "parseMapValues" $value }} 
-        },
-    {{- else if eq (printf "%T" $value) "[]interface {}" }}
-       {{$key}}: []{{template "parseType" (index $value 0)}}{ 
-          {{- template "parseSliceValues" $value -}}
-       },
-    {{- else }}
-      {{- if eq (printf "%T" $value) "string" }}
-        {{$key}}: "{{$value}}",
-      {{- else if eq (printf "%T" $value) "compiler.ByteString" }}
-        {{$key}}: string({{$value}}),
-      {{- else }}
-        {{$key}}: {{$value}},
-      {{- end }}
-    {{- end }}
-  {{- end }}
-{{- end }}
-
-{{- define "parseSliceValues" -}}
-  {{- range $index, $element := . }}
-    {{- if eq (printf "%T" $element) "map[string]interface {}" }}
-      struct {
-        {{- template "parseMap" $element }}
-      }{
-        {{- template "parseMapValues" $element }}
-      },
-    {{- else if eq (printf "%T" $element) "string" }}
-      "{{$element}}",
-    {{- else if eq (printf "%T" $element) "compiler.ByteString" }}
-      string({{$element}}),
-    {{- else }}
-      {{$element}},
-    {{- end }}
-  {{- end }}
 {{- end }}

@@ -24,6 +24,9 @@ type Compile struct {
 	Files []string `long:"--file" short:"-f" help:"a list of files to be compiled like: -f a.proto -f b.proto"`
 	// Output is the directory for the generated files.
 	Output string `long:"--out" short:"-o" help:"output directory where the compiled files should be saved"`
+	// RPC is the way in which services are generated: vrpc, which is the default, or
+	// none.
+	RPC string `long:"--rpc" help:"how services are generated: vrpc (default), or none for interfaces without a library"`
 	// Help shows the help.
 	Help bool `long:"help" help:"shows help"`
 }
@@ -57,6 +60,10 @@ func (c *Compile) validate() error {
 		if err := ValidateProtoFile(file); err != nil {
 			return fmt.Errorf("invalid file at index %d: %w", i, err)
 		}
+	}
+
+	if err := compiler.RPC(c.RPC).Validate(); err != nil {
+		return err
 	}
 
 	if len(c.Output) == 0 {
@@ -96,7 +103,9 @@ func (c *Compile) compileFiles() error {
 
 // compileFile compiles a file and runs the templates of its services.
 func (c *Compile) compileFile(protoPath string) error {
-	ast, err := CompileFile(protoPath, "", c.Output, nil)
+	ast, err := CompileFile(protoPath, "", c.Output, func(file *compiler.File) {
+		file.RPC = compiler.RPC(c.RPC)
+	})
 	if err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
 {{- define "ServiceImports"}}
-    {{- if .Services }}
+    {{- if and .Services (ne .RPC "none") }}
     "github.com/vedadiyan/vrpc"
     {{- end }}
 {{- end}}

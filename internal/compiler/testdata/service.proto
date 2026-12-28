@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package svc;
+
+import "common.proto";
+
+option go_package = "gen/service";
+
+message Plan {
+  string id = 1;
+  string name = 2;
+  int64 price = 3;
+}
+
+// @register explicit
+// @error unauthorized 401
+// @error conflict 400
+service Plans {
+  // @pattern POST /plans
+  // @ok 201
+  // @error	conflict   409
+  rpc Create(Plan) returns (Plan);
+
+  // @pattern GET /plans/:id
+  // @method GET
+  // @error not_found 404
+  rpc retrieve_one(Plan) returns (Plan);
+
+  // @pattern DELETE /plans/:id
+  rpc Delete(Plan) returns (Plan);
+
+  // @pattern POST /shared
+  rpc Share(other.Shared) returns (other.Shared);
+}
+
+// @register explicit
+service missing {
+  // @pattern GET /missing
+  rpc Get(Plan) returns (Plan);
+}
+
+// @register explicit
+service Streams {
+  // @pattern GET /streams
+  rpc Watch(Plan) returns (stream Plan);
+}
+
+// @register explicit
+service Nothing {}
