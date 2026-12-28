@@ -69,8 +69,7 @@ func newDiagnostic(err reporter.ErrorWithPos, isWarning bool) protocol.Diagnosti
 		// essentially a bug that will result in worse diagnostics until fixed.
 		Range:    protocol.Range{Start: pos, End: pos},
 		Severity: protocol.DiagnosticSeverityError,
-		Message:  err.Unwrap().Error(),
-		Source:   "",
+		Message:  protocol.String(err.Unwrap().Error()),
 	}
 
 	if isWarning {
