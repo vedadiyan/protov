@@ -7,10 +7,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -49,12 +49,8 @@ var (
 	_mainTemplate string
 	//go:embed templates/message.go.tmpl
 	_messageTemplate string
-	//go:embed templates/plugins.go.tmpl
-	_pluginsTemplate string
-	//go:embed templates/service.go.tmpl
-	_serviceTemplate string
 	//go:embed templates/vrpc.go.tmpl
-	_vrpcTemplate string
+	_serviceTemplate string
 	//go:embed templates/service.imports.go.tmpl
 	_serviceImportsTemplate string
 )
@@ -158,8 +154,6 @@ type (
 	Service struct {
 		// Name is the name of the service.
 		Name string
-		// GoName is the name in Go, which starts with an upper-case letter.
-		GoName string
 		// Options holds the custom options.
 		Options map[string]any
 		// Descriptor is the descriptor as JSON in base64.
@@ -171,10 +165,6 @@ type (
 		RpcOptions map[string]any
 		// CodeGeneration lists the templates given by @generate comments.
 		CodeGeneration []string
-		// Explicit is set by the comment "@register explicit". The generated code then has
-		// a function that registers the handlers, instead of doing it when the package is
-		// initialized.
-		Explicit bool
 		// File is the file with the service.
 		File *File
 	}
@@ -183,8 +173,6 @@ type (
 	Rpc struct {
 		// Name is the name of the method.
 		Name string
-		// GoName is the name in Go, which starts with an upper-case letter.
-		GoName string
 		// Options holds the custom options and the comments that start with an at
 		// sign.
 		Options map[string]any
@@ -200,25 +188,7 @@ type (
 		ClientStreaming bool
 		// ServerStreaming is set if the server sends a stream.
 		ServerStreaming bool
-		// Errors lists the errors given by @error comments of the service and the
-		// method.
-		Errors []*RpcError
-		// Queries lists the names given by @query comments.
-		Queries []string
-		// input is the type of the request.
-		input protoreflect.MessageDescriptor
 	}
-
-	// RpcError is an error of a method, as used by the templates.
-	RpcError struct {
-		// Pattern identifies the error.
-		Pattern string
-		// Status is the status of the response.
-		Status int
-	}
-
-	// RPC is the way in which services are generated.
-	RPC string
 
 	// File is a protobuf file, as used by the templates.
 	File struct {
@@ -238,12 +208,6 @@ type (
 		Imports map[string]*File
 		// Services lists the services.
 		Services []*Service
-		// RPC is the way in which the services are generated. If it is empty, it is
-		// RPCVRPC.
-		RPC RPC
-		// Plugins lists the names of the shared objects with the implementations of the
-		// services. The generated code loads them before it registers the handlers.
-		Plugins []string
 		// Enums lists the enums, including those in messages.
 		Enums []*Enum
 		// Comments maps the paths of declarations to the comments in front of them.
@@ -262,64 +226,9 @@ type (
 	}
 )
 
-const (
-	// RPCVRPC generates handlers for vRPC.
-	RPCVRPC RPC = "vrpc"
-	// RPCNone generates interfaces for a server and the service, and a function that
-	// connects them. The code does not depend on an RPC library.
-	RPCNone RPC = "none"
-
-	// PluginDirectory is the directory of the plugins, next to the program.
-	PluginDirectory = "lib"
-
-	// errorComment is the comment that sets the status of an error.
-	errorComment = "@error"
-	// queryComment is the comment that names the fields that come from the query
-	// string.
-	queryComment = "@query"
-)
-
-// Validate returns an error if the value is not known. It can be empty.
-func (r RPC) Validate() error {
-	switch r {
-	case "", RPCVRPC, RPCNone:
-		{
-			return nil
-		}
-	}
-	return fmt.Errorf("rpc must be %s or %s, got %q", RPCVRPC, RPCNone, string(r))
-}
-
-// PluginDirectory returns the directory of the plugins for the templates.
-func (file *File) PluginDirectory() string {
-	return PluginDirectory
-}
-
 // Compile returns the generated code of a file. It is not formatted, and can
 // have unused imports.
 func Compile(file *File) ([]byte, error) {
-	serviceTemplate := _vrpcTemplate
-	if err := file.RPC.Validate(); err != nil {
-		return nil, err
-	}
-	if file.RPC == RPCNone {
-		serviceTemplate = _serviceTemplate
-		for _, service := range file.Services {
-			for _, rpc := range service.Rpcs {
-				if rpc.ClientStreaming || rpc.ServerStreaming {
-					return nil, fmt.Errorf("%s.%s: streams are not supported without vRPC", service.Name, rpc.Name)
-				}
-			}
-		}
-	} else {
-		for _, service := range file.Services {
-			for _, rpc := range service.Rpcs {
-				if _, err := rpc.Params(); err != nil {
-					return nil, fmt.Errorf("%s.%s: %w", service.Name, rpc.Name, err)
-				}
-			}
-		}
-	}
 	allTemplates := []string{
 		_decodeTemplate,
 		_decodeMapTemplate,
@@ -331,11 +240,10 @@ func Compile(file *File) ([]byte, error) {
 		_isZeroTemplate,
 		_mainTemplate,
 		_messageTemplate,
-		_pluginsTemplate,
-		serviceTemplate,
+		_serviceTemplate,
 		_serviceImportsTemplate,
 	}
-	template := template.New("temp").Funcs(optionFuncs)
+	template := template.New("temp")
 	templates, err := parseTemplates(template, allTemplates...)
 	if err != nil {
 		return nil, err
@@ -609,11 +517,39 @@ func (file *File) GetField(fd protoreflect.FieldDescriptor) (*Field, error) {
 	}
 
 	if fd.HasDefault() {
-		if fd.Kind() == protoreflect.EnumKind {
-			out.Default = fmt.Sprintf("%s_%s", out.BaseType, fd.DefaultEnumValue().Name())
-		} else {
-			out.Default = toDefault(fd)
+		switch fd.Kind() {
+		case protoreflect.StringKind:
+			{
+				out.Default = strconv.Quote(fd.Default().String())
+			}
+		case protoreflect.BytesKind:
+			{
+				out.Default = fmt.Sprintf("%#v", fd.Default().Bytes())
+			}
+		case protoreflect.EnumKind:
+			{
+				out.Default = fmt.Sprintf("%s_%s", out.BaseType, fd.DefaultEnumValue().Name())
+			}
+		case protoreflect.FloatKind, protoreflect.DoubleKind:
+			{
+				f := fd.Default().Float()
+				switch {
+				case math.IsInf(f, 1):
+					out.Default = "math.Inf(1)"
+				case math.IsInf(f, -1):
+					out.Default = "math.Inf(-1)"
+				case math.IsNaN(f):
+					out.Default = "math.NaN()"
+				default:
+					out.Default = fmt.Sprintf("%v", f)
+				}
+			}
+		default:
+			{
+				out.Default = fmt.Sprintf("%v", fd.Default().Interface())
+			}
 		}
+
 	}
 
 	if err := file.addFieldImports(fd); err != nil {
@@ -815,33 +751,15 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 	methods := service.Methods()
 
 	codeGeneration := make([]string, 0)
-	var serviceErrors []*RpcError
-	var explicit bool
 	if value, ok := file.Comments[fmt.Sprintf(".service[%d]", serviceIndex)]; ok {
 		comments := ExpandComments(value)
 		for _, comment := range comments {
 			switch comment[0] {
-			case queryComment:
-				{
-					return nil, fmt.Errorf("%s %s: it belongs in front of a method", queryComment, comment[1])
-				}
 			case "@generate":
 				{
 					codeGeneration = append(codeGeneration, comment[1])
 				}
-			case "@register":
-				{
-					if comment[1] != "explicit" {
-						return nil, fmt.Errorf("@register %s: expected explicit", comment[1])
-					}
-					explicit = true
-				}
 			}
-		}
-
-		var err error
-		if serviceErrors, err = getRpcErrors(comments); err != nil {
-			return nil, err
 		}
 	}
 
@@ -849,11 +767,9 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 
 	out := &Service{
 		Name:           string(service.Name()),
-		GoName:         toGoName(string(service.Name())),
 		Rpcs:           make([]*Rpc, 0, l),
 		Options:        make(map[string]any),
 		CodeGeneration: codeGeneration,
-		Explicit:       explicit,
 		File:           file,
 	}
 
@@ -863,7 +779,16 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 				et.TypeDescriptor().Parent().FullName().Name(),
 				et.TypeDescriptor().FullName().Name())
 			key = toGoName(key)
-			out.Options[key] = file.getInnerOptions("", a)
+			if v, ok := a.(*dynamicpb.Message); ok {
+				data := make(map[string]any)
+				v.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+					data[toGoName(string(fd.Name()))] = file.getInnerOptions("", v.Interface())
+					return true
+				})
+				out.Options[key] = data
+				return true
+			}
+			out.Options[key] = a
 			return true
 		})
 	}
@@ -877,9 +802,8 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 
 		rpc, err := file.GetRpc(serviceIndex, i, fmt.Sprintf(".service[%d].method[%d].options", serviceIndex, i), string(service.Name()), methodDescriptor)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get method %s: %w", methodDescriptor.Name(), err)
+			return nil, fmt.Errorf("failed to get field %s: %w", methodDescriptor.Name(), err)
 		}
-		rpc.Errors = mergeRpcErrors(serviceErrors, rpc.Errors)
 		out.Rpcs = append(out.Rpcs, rpc)
 	}
 
@@ -905,30 +829,18 @@ func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceNam
 
 	out := &Rpc{
 		Name:            string(fd.Name()),
-		GoName:          toGoName(string(fd.Name())),
 		Input:           getTypeName(fd, fd.Input()),
 		Output:          getTypeName(fd, fd.Output()),
 		ServiceName:     serviceName,
 		ClientStreaming: fd.IsStreamingClient(),
 		ServerStreaming: fd.IsStreamingServer(),
-		input:           fd.Input(),
 	}
 
 	options := make(map[string]any)
 	if value, ok := file.Comments[fmt.Sprintf(".service[%d].method[%d]", serviceIndex, rpcIndex)]; ok {
 		comments := ExpandComments(value)
 		for _, comment := range comments {
-			if comment[0] != errorComment && comment[0] != queryComment {
-				options[comment[0]] = comment[1]
-			}
-		}
-
-		var err error
-		if out.Errors, err = getRpcErrors(comments); err != nil {
-			return nil, err
-		}
-		if out.Queries, err = getQueries(comments); err != nil {
-			return nil, err
+			options[comment[0]] = comment[1]
 		}
 	}
 
@@ -954,50 +866,6 @@ func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceNam
 }
 
 // Helper functions
-
-// getRpcErrors returns the errors in the @error comments, each of which consists
-// of a pattern and a status.
-func getRpcErrors(comments [][2]string) ([]*RpcError, error) {
-	var out []*RpcError
-	for _, comment := range comments {
-		if comment[0] != errorComment {
-			continue
-		}
-
-		segments := strings.Fields(comment[1])
-		if len(segments) != 2 {
-			return nil, fmt.Errorf("%s %s: expected a pattern and a status, such as not_found 404", errorComment, comment[1])
-		}
-		status, err := strconv.Atoi(segments[1])
-		if err != nil || status < 400 || status > 599 {
-			return nil, fmt.Errorf("%s %s: the status must be from 400 to 599", errorComment, comment[1])
-		}
-		if hasRpcError(out, segments[0]) {
-			return nil, fmt.Errorf("%s %s: the pattern is used twice", errorComment, comment[1])
-		}
-		out = append(out, &RpcError{Pattern: segments[0], Status: status})
-	}
-	return out, nil
-}
-
-// mergeRpcErrors returns the errors of a method, followed by those of its
-// service that the method does not replace.
-func mergeRpcErrors(serviceErrors []*RpcError, rpcErrors []*RpcError) []*RpcError {
-	out := rpcErrors
-	for _, value := range serviceErrors {
-		if !hasRpcError(rpcErrors, value.Pattern) {
-			out = append(out, value)
-		}
-	}
-	return out
-}
-
-// hasRpcError returns whether there is an error with the given pattern.
-func hasRpcError(errors []*RpcError, pattern string) bool {
-	return slices.ContainsFunc(errors, func(value *RpcError) bool {
-		return value.Pattern == pattern
-	})
-}
 
 // ConcatOptions adds the options in src to dest, with the names of their types
 // in place of the values.
@@ -1079,14 +947,6 @@ func (file *File) getInnerOptions(optionPath string, v any) any {
 		for i := 0; i < list.Len(); i++ {
 			out[i] = file.getInnerOptions(fmt.Sprintf("%s.%d", optionPath, i), list.Get(i).Interface())
 		}
-		return out
-	}
-	if entries, ok := v.(protoreflect.Map); ok {
-		out := make(map[any]any, entries.Len())
-		entries.Range(func(key protoreflect.MapKey, value protoreflect.Value) bool {
-			out[key.Interface()] = file.getInnerOptions("", value.Interface())
-			return true
-		})
 		return out
 	}
 	if value, ok := file.Comments[optionPath]; ok {
@@ -1379,20 +1239,25 @@ func ExpandComments(comment string) [][2]string {
 
 	for _, line := range lines {
 		str := Trim(line)
-		end := strings.IndexAny(str, " \t")
-		if end == -1 {
+		segments := strings.Split(str, " ")
+		if len(segments) <= 1 {
 			continue
 		}
-		if strings.HasPrefix(str, "@") {
-			out = append(out, [2]string{str[:end], Trim(str[end:])})
+		if strings.HasPrefix(segments[0], "@") {
+			out = append(out, [2]string{segments[0], strings.TrimRight(strings.TrimLeft(strings.Join(segments[1:], " "), " "), " ")})
 		}
 	}
 	return out
 }
 
-// Trim removes spaces and tabs around str.
+// Trim removes spaces around str.
 func Trim(str string) string {
-	return strings.Trim(str, " \t\r")
+	out := strings.TrimRightFunc(str, func(r rune) bool {
+		return r == ' ' || r == '\r'
+	})
+	out = strings.TrimLeft(out, " ")
+
+	return out
 }
 
 // GetComments returns the comments in front of the declarations of a file, by

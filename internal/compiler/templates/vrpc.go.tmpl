@@ -1,51 +1,92 @@
 {{- define "Service"}}
 {{- range $service := .Services }}
-    {{- if not $service.Explicit }}
-        {{- template "ServiceInit" $service }}
-    {{- else if $service.Rpcs }}
-        {{- template "ServiceRegister" $service }}
-    {{- end }}
-{{- end }}
-{{- end }}
-
-{{- define "ServiceInit"}}
   func init () {
-    {{- range $rpc := .Rpcs}}
-        if err := {{template "RegisterHandler" $rpc}}; err != nil {
-            panic(err)
-        }
-    {{- end}}
+        {{- range $rpc := $service.Rpcs}}
+            {{- $pattern := index $rpc.Options "@pattern" }}
+            {{- $method := index $rpc.Options "@method" }}
+            {{- $successCode := index $rpc.Options "@ok" }}
+            if err := vrpc.RegisterHandler[{{$rpc.Input}}, {{$rpc.Output}}]("{{$service.Name}}.{{$rpc.Name}}",
+                {{- if $pattern }}"{{ $pattern }}" {{ else }} "" {{ end -}}
+                {{- if $method }}, vrpc.WithMethod("{{ $method }}") {{ end -}}
+                {{- if $successCode }}, vrpc.WithSuccessCode({{$successCode}}) {{ end -}}
+                {{- if $rpc.ClientStreaming }}, vrpc.WithClientStreaming() {{ end -}}
+                {{- if $rpc.ServerStreaming }}, vrpc.WithServerStreaming() {{ end -}}
+            ); err != nil {
+                panic(err)
+            }
+        {{- end}}
   }
 {{- end }}
-
-{{- define "ServiceRegister"}}
-
-// Register{{.GoName}} registers the handlers of the service {{.Name}} with vRPC. Its methods
-// must be in the vedio container by then, by names such as "{{.Name}}.{{(index .Rpcs 0).Name}}".
-// Call it once, and before vrpc.Bind.
-func Register{{.GoName}}() error {
-    {{- range $rpc := .Rpcs}}
-        if err := {{template "RegisterHandler" $rpc}}; err != nil {
-            return err
-        }
-    {{- end}}
-    return nil
-}
 {{- end }}
 
-{{- define "RegisterHandler" -}}
-    vrpc.RegisterHandler[{{.Input}}, {{.Output}}]("{{.ServiceName}}.{{.Name}}", "{{with index .Options "@pattern"}}{{.}}{{end}}"
-    {{- with index .Options "@method" }}, vrpc.WithMethod("{{.}}"){{ end -}}
-    {{- with index .Options "@ok" }}, vrpc.WithSuccessCode({{.}}){{ end -}}
-    {{- range .Errors }}, vrpc.WithErrorCode({{printf "%q" .Pattern}}, {{.Status}}){{ end -}}
-    {{- with .Params }}, vrpc.WithParams(func(values *params.Values, in *{{$.Input}}) error {
-            return cmp.Or(
-                {{- range .}}
-                params.{{.Func}}(values, "{{.Name}}", &in.{{.Field}}, params.{{.Kind}}{{with .Default}}, {{.}}{{end}}),
-                {{- end}}
-            )
-        }){{ end -}}
-    {{- if .ClientStreaming }}, vrpc.WithClientStreaming(){{ end -}}
-    {{- if .ServerStreaming }}, vrpc.WithServerStreaming(){{ end -}}
-    )
+{{- define "parseMap" -}}
+  {{- range $key, $value := . }}
+    {{- if eq (printf "%T" $value) "map[string]interface {}" }}
+      {{$key}} struct {
+        {{- template "parseMap" $value }}
+      }
+    {{- else if eq (printf "%T" $value) "[]interface {}" }}
+      {{$key}} []{{template "parseType" (index $value 0)}}
+    {{- else }}
+      {{- if eq (printf "%T" $value) "compiler.ByteString" }}
+         {{$key}} string
+      {{- else }}
+        {{$key}} {{(printf "%T" $value)}}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- define "parseType" -}}
+  {{- if eq (printf "%T" .) "map[string]interface {}" -}}
+    struct {
+      {{- template "parseMap" . }}
+    }
+  {{- else if eq (printf "%T" .) "compiler.ByteString" -}}
+    string
+  {{- else -}}
+    {{printf "%T" .}}
+  {{- end -}}
+{{- end }}
+
+{{- define "parseMapValues" -}}
+  {{- range $key, $value := . }}
+    {{- if eq (printf "%T" $value) "map[string]interface {}" }}
+       {{$key}}: struct {
+         {{- template "parseMap" $value }} 
+        } { 
+          {{- template "parseMapValues" $value }} 
+        },
+    {{- else if eq (printf "%T" $value) "[]interface {}" }}
+       {{$key}}: []{{template "parseType" (index $value 0)}}{ 
+          {{- template "parseSliceValues" $value -}}
+       },
+    {{- else }}
+      {{- if eq (printf "%T" $value) "string" }}
+        {{$key}}: "{{$value}}",
+      {{- else if eq (printf "%T" $value) "compiler.ByteString" }}
+        {{$key}}: string({{$value}}),
+      {{- else }}
+        {{$key}}: {{$value}},
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- define "parseSliceValues" -}}
+  {{- range $index, $element := . }}
+    {{- if eq (printf "%T" $element) "map[string]interface {}" }}
+      struct {
+        {{- template "parseMap" $element }}
+      }{
+        {{- template "parseMapValues" $element }}
+      },
+    {{- else if eq (printf "%T" $element) "string" }}
+      "{{$element}}",
+    {{- else if eq (printf "%T" $element) "compiler.ByteString" }}
+      string({{$element}}),
+    {{- else }}
+      {{$element}},
+    {{- end }}
+  {{- end }}
 {{- end }}
