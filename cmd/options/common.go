@@ -22,7 +22,7 @@ const (
 	// MaxPathLength is the longest path that is accepted.
 	MaxPathLength = 4096
 	// CommandTimeout is the time that a tool may run.
-	CommandTimeout = 30 * time.Second
+	CommandTimeout = 5 * time.Minute
 	// MaxFileSize is the size of the largest file that is read.
 	MaxFileSize = 100 * 1024 * 1024 // 100MB
 )

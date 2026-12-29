@@ -21,14 +21,20 @@ const (
 	// ConfigFilename is the name of the file with the configuration of the
 	// modules.
 	ConfigFilename = "mod.yml"
-	// DockerfileTemplate is the Dockerfile for a module that was built.
+	// DockerfileTemplate is the Dockerfile for a module that was built, without the
+	// name of the base image.
 	DockerfileTemplate = `
-FROM alpine:latest
+FROM %s
 COPY . /srv
 RUN chmod 755 /srv/app
 WORKDIR /srv
 CMD ./app
 `
+	// DefaultImage is the base image of modules without plugins.
+	DefaultImage = "alpine:latest"
+	// PluginImage is the base image of modules with plugins. They need the C library
+	// of GNU, which Alpine does not have.
+	PluginImage = "debian:stable-slim"
 )
 
 var (
@@ -44,6 +50,8 @@ var (
 	// ErrInvalidReplace is returned if a replacement is not two dependencies with
 	// an arrow.
 	ErrInvalidReplace = errors.New("invalid replace format")
+	// ErrInvalidPlugin is returned if a plugin cannot be used.
+	ErrInvalidPlugin = errors.New("invalid plugin")
 	// ErrBuildFailed is returned if Go could not build a module.
 	ErrBuildFailed = errors.New("build failed")
 	// ErrNoTag is returned if the image has no tag.
@@ -76,6 +84,14 @@ type (
 		BuildFlags []string `yaml:"buildFlags"`
 		// Environment holds environment variables for the build.
 		Environment map[string]string `yaml:"environment"`
+		// RPC is the way in which services are generated: vrpc, which is the default, or
+		// none.
+		RPC compiler.RPC `yaml:"rpc,omitempty"`
+		// Plugins lists the shared objects with the implementations of the services.
+		// They are copied to the directory lib next to the binary. The generated code loads them, and their
+		// init functions put the services into the vedio container. After that it
+		// registers the handlers.
+		Plugins []string `yaml:"plugins,omitempty"`
 		// Tests lists tests. It is not used yet.
 		Tests []string `yaml:"tests"`
 	}
@@ -170,7 +186,11 @@ func (mc *ModuleConfig) Validate() error {
 		}
 	}
 
-	return nil
+	if err := mc.RPC.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+
+	return mc.validatePlugins()
 }
 
 // Run writes a default configuration, unless there already is one.
@@ -209,6 +229,7 @@ func (mi *ModuleInit) createDefaultConfig() *Config {
 				Destination: "./out/app",
 				Mod:         "org/com/app",
 				GoVersion:   strings.TrimPrefix(runtime.Version(), "go"),
+				RPC:         compiler.RPCVRPC,
 				Dependencies: []string{
 					"github.com/vedadiyan/protolizer v1.3.0",
 				},
@@ -327,7 +348,11 @@ func (md *ModuleDockerize) dockerizeModules(config *Config) error {
 // directory.
 func (md *ModuleDockerize) dockerizeModule(module ModuleConfig, builder, buildxFlag, platform string) error {
 	dockerfilePath := filepath.Join(module.Destination, "Dockerfile")
-	if err := WriteFile(dockerfilePath, []byte(DockerfileTemplate), 0644); err != nil {
+	image := DefaultImage
+	if len(module.Plugins) != 0 {
+		image = PluginImage
+	}
+	if err := WriteFile(dockerfilePath, fmt.Appendf(nil, DockerfileTemplate, image), 0644); err != nil {
 		return fmt.Errorf("failed to write Dockerfile: %w", err)
 	}
 
@@ -459,10 +484,11 @@ func buildModule(module ModuleConfig, sourceOnly bool) error {
 		}
 	}
 
-	if !sourceOnly {
-		if err := buildBinary(module); err != nil {
-			return fmt.Errorf("binary build failed: %w", err)
-		}
+	if sourceOnly {
+		return copyExistingPlugins(module)
+	}
+	if err := buildBinary(module); err != nil {
+		return fmt.Errorf("binary build failed: %w", err)
 	}
 
 	return nil
@@ -554,6 +580,8 @@ func compileProtoFiles(module ModuleConfig) ([]*compiler.File, error) {
 		}
 
 		ast, err := CompileFile(protoPath, module.Mod, module.Destination, func(file *compiler.File) {
+			file.RPC = module.RPC
+			file.Plugins = module.pluginNames()
 			for key, value := range file.Imports {
 				if !strings.HasPrefix(key, module.Mod) {
 					delete(file.Imports, key)
@@ -615,8 +643,21 @@ func buildBinary(module ModuleConfig) error {
 	tmpDir := os.TempDir()
 	tmpBinary := filepath.Join(tmpDir, uuid.New().String())
 
-	buildArgs := []string{"build", "-o", tmpBinary, "./cmd/"}
+	// The output directory is emptied later, and the plugins can be in it.
+	plugins, err := readPlugins(module)
+	if err != nil {
+		return err
+	}
+
+	buildArgs := []string{"build", "-o", tmpBinary}
+	if len(module.Plugins) != 0 {
+		buildArgs = append(buildArgs, pluginBuildFlags...)
+		if err := setEnvironment(pluginEnvironment); err != nil {
+			return err
+		}
+	}
 	buildArgs = append(buildArgs, module.BuildFlags...)
+	buildArgs = append(buildArgs, "./cmd/")
 
 	if err := setEnvironment(module.Environment); err != nil {
 		return err
@@ -634,7 +675,7 @@ func buildBinary(module ModuleConfig) error {
 		return err
 	}
 
-	return nil
+	return writePlugins(module, plugins)
 }
 
 // setEnvironment sets environment variables of this process, which the build
