@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package svc;
+
+import "common.proto";
+
+option go_package = "gen/service";
+
+message Plan {
+  string id = 1;
+  string name = 2;
+  int64 price = 3;
+}
+
+enum Color {
+  RED = 0;
+  BLUE = 2;
+}
+
+message SearchRequest {
+  int64 owner_id = 1;
+  other.Level level = 2;
+  int64 page = 3;
+  repeated string tags = 4;
+  optional int32 limit = 5;
+  optional bool state = 6;
+  repeated Color colors = 7;
+  double exact = 8;
+  bytes raw = 9;
+  string user_name = 10;
+  Plan plan = 11;
+}
+
+// @register explicit
+// @error unauthorized 401
+// @error conflict 400
+service Plans {
+  // @pattern POST /plans
+  // @ok 201
+  // @error	conflict   409
+  rpc Create(Plan) returns (Plan);
+
+  // @pattern GET /plans/:id
+  // @method GET
+  // @query price
+  // @error not_found 404
+  rpc retrieve_one(Plan) returns (Plan);
+
+  // @pattern GET /plans/:owner_id/search/:level
+  // @query page tags
+  // @query limit state colors exact raw userName
+  rpc Search(SearchRequest) returns (SearchRequest);
+
+  // @pattern DELETE /plans/:id
+  rpc Delete(Plan) returns (Plan);
+
+  // @pattern POST /shared
+  rpc Share(other.Shared) returns (other.Shared);
+}
+
+// @register explicit
+service missing {
+  // @pattern GET /missing
+  rpc Get(Plan) returns (Plan);
+}
+
+// @register explicit
+service Streams {
+  // @pattern GET /streams
+  rpc Watch(Plan) returns (stream Plan);
+}
+
+// @register explicit
+service Nothing {}

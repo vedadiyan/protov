@@ -1,0 +1,143 @@
+package generated
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	nethttp "net/http"
+	"strings"
+	"testing"
+	"time"
+
+	common "gen/my-common"
+	"gen/service"
+
+	"github.com/vedadiyan/vapor/http"
+	"github.com/vedadiyan/vedio"
+	"github.com/vedadiyan/vrpc"
+)
+
+func create(_ context.Context, in *service.Plan) (*service.Plan, error) {
+	switch in.Name {
+	case "used":
+		return nil, vrpc.NewError("conflict", "used already")
+	case "visitor":
+		return nil, vrpc.NewError("unauthorized", "sign in")
+	case "broken":
+		return nil, errors.New("secret detail")
+	}
+	return &service.Plan{Id: "1", Name: in.Name, Price: in.Price}, nil
+}
+
+func retrieve(_ context.Context, in *service.Plan) (*service.Plan, error) {
+	if in.Id != "1" {
+		return nil, vrpc.NewError("not_found", "no plan")
+	}
+	return &service.Plan{Id: in.Id, Price: 1}, nil
+}
+
+func share(_ context.Context, in *common.Shared) (*common.Shared, error) { return in, nil }
+
+func watch(context.Context, *service.Plan) (*service.Plan, error) { return nil, nil }
+
+// register puts a function into the vedio container.
+func register[T any](t *testing.T, name string, fn T) {
+	t.Helper()
+	if err := vedio.RegisterAnnonymous[T](vedio.WithName(name), vedio.WithGenerator(func() (T, error) { return fn, nil })); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestService(t *testing.T) {
+	if err := service.RegisterMissing(); !errors.Is(err, vedio.ErrTypeNotFound) {
+		t.Errorf("without an implementation: got %v", err)
+	}
+	register(t, "Streams.Watch", watch)
+	if err := service.RegisterStreams(); !errors.Is(err, vrpc.ErrStreamingUnsupported) {
+		t.Errorf("stream: got %v", err)
+	}
+
+	// A function can have its own types.
+	type removal struct{ Id string }
+	deleted := ""
+	register(t, "Plans.Create", create)
+	register(t, "Plans.retrieve_one", retrieve)
+	register(t, "Plans.Share", share)
+	register(t, "Plans.Search", func(in *service.SearchRequest) (*service.SearchRequest, error) { return in, nil })
+	register(t, "Plans.Delete", func(in removal) (*removal, error) {
+		deleted = in.Id
+		return nil, nil
+	})
+	if err := service.RegisterPlans(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RegisterPlans(); err == nil {
+		t.Error("registered twice: expected an error")
+	}
+
+	server := http.New()
+	if err := vrpc.Bind(server); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	go server.Listen(addr)
+	defer server.Shutdown()
+
+	for _, tt := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{"POST", "/plans", `{"name":"a","price":5}`, 201, `{"id":"1","name":"a","price":5}`},
+		// The method replaces the status of the service.
+		{"POST", "/plans", `{"name":"used"}`, 409, "used already"},
+		{"POST", "/plans", `{"name":"visitor"}`, 401, "sign in"},
+		{"POST", "/plans", `{"name":"broken"}`, 500, "internal error"},
+		{"GET", "/plans/1", "", 200, `{"id":"1","name":"","price":1}`},
+		{"GET", "/plans/1?price=7&unknown=x", "", 200, `{"id":"1","name":"","price":1}`},
+		{"GET", "/plans/1?price=x", "", 400, `parameter "price" is invalid`},
+		{"GET", "/plans/2", "", 404, "no plan"},
+		{"GET", "/plans/1", `{"id":"1"}`, 200, `"id":"1"`},
+		{"GET", "/plans/1", `{"id":"2"}`, 400, `parameter "id" is different in the body`},
+		{"GET", "/plans/1?price=1", `{"price":2}`, 400, `parameter "price" is different in the body`},
+		{"GET", "/plans/7/search/1", "", 200, `{"ownerId":7,"level":1,"page":0,"tags":null,"limit":null,"state":null,"colors":null,"exact":0,"raw":null,"userName":"","plan":null}`},
+		{"GET", "/plans/7/search/0?page=2&tags=a&tags=b%20c&limit=0&state=false&colors=2&colors=0&exact=0.5&raw=a&userName=ann", "", 200,
+			`{"ownerId":7,"level":0,"page":2,"tags":["a","b c"],"limit":0,"state":false,"colors":[2,0],"exact":0.5,"raw":"YQ==","userName":"ann","plan":null}`},
+		{"GET", "/plans/7/search/0?page=&limit=&tags=x", `{"plan":{"id":"9"}}`, 200, `"page":0,"tags":["x"],"limit":null`},
+		{"GET", "/plans/7/search/0?page=1&page=2", "", 400, `parameter "page" is given more than once`},
+		{"GET", "/plans/7/search/HIGH", "", 400, `parameter "level" is invalid`},
+		{"GET", "/plans/x/search/1", "", 400, `parameter "owner_id" is invalid`},
+		{"DELETE", "/plans/7", "", 204, ""},
+		{"POST", "/shared", `{"s":"x"}`, 200, `"s":"x"`},
+	} {
+		var res *nethttp.Response
+		for range 100 {
+			req, err := nethttp.NewRequest(tt.method, "http://"+addr+tt.path, strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if res, err = nethttp.DefaultClient.Do(req); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if res == nil {
+			t.Fatal("the server does not answer")
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != tt.status || !strings.Contains(string(body), tt.want) {
+			t.Errorf("%s %s %s: got %d %s, %v, want %d %s", tt.method, tt.path, tt.body, res.StatusCode, body, err, tt.status, tt.want)
+		}
+	}
+	if deleted != "7" {
+		t.Errorf("the function with its own types got %q", deleted)
+	}
+}
