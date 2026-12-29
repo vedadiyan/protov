@@ -240,19 +240,23 @@ func TestMarshalTag(t *testing.T) {
 // protolizer is in the workspace.
 const protolizerVersion = "v1.3.0"
 
+// vrpcVersion is the version that generated services are tested with.
+const vrpcVersion = "v1.0.0"
+
 // TestGeneratedCode compiles generated code and runs the tests in testdata with it.
 func TestGeneratedCode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("may download protolizer")
 	}
-	mod := "module gen\n\ngo 1.23.0\n\nrequire github.com/vedadiyan/protolizer " + protolizerVersion + "\n"
+	mod := "module gen\n\ngo 1.27.0\n\nrequire (\n\tgithub.com/vedadiyan/protolizer " + protolizerVersion +
+		"\n\tgithub.com/vedadiyan/vrpc " + vrpcVersion + "\n)\n"
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/vedadiyan/protolizer").Output()
 	if protolizer := strings.TrimSpace(string(out)); err == nil && protolizer != "" {
 		mod += "\nreplace github.com/vedadiyan/protolizer => " + filepath.ToSlash(protolizer) + "\n"
 	}
 
 	dir := t.TempDir()
-	for _, name := range []string{"all", "defs", "common", "p2"} {
+	for _, name := range []string{"all", "defs", "common", "p2", "service"} {
 		file, code := generate(t, "testdata/"+name+".proto")
 		target := filepath.Join(dir, strings.TrimPrefix(file.FilePath, "gen/"))
 		if err := os.MkdirAll(target, 0755); err != nil {
@@ -262,11 +266,15 @@ func TestGeneratedCode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	test, err := os.ReadFile("testdata/generated_test.go.txt")
-	if err != nil {
-		t.Fatal(err)
+	files := map[string][]byte{"go.mod": []byte(mod)}
+	for _, name := range []string{"generated_test.go", "service_test.go"} {
+		content, err := os.ReadFile("testdata/" + name + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = content
 	}
-	for name, content := range map[string][]byte{"generated_test.go": test, "go.mod": []byte(mod)} {
+	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -337,5 +345,98 @@ service Nothing {}`,
 	}
 	if comments := ExpandComments("text\n@single\nno option\n @name  a value "); len(comments) != 1 || comments[0] != [2]string{"@name", "a value"} {
 		t.Errorf("ExpandComments() = %q", comments)
+	}
+}
+
+// Without @register, the handlers are registered when the package is initialized.
+func TestCompile_RegistersServices(t *testing.T) {
+	for name, tt := range map[string]struct {
+		service string
+		want    []string
+		not     string
+	}{
+		"init": {
+			"// @error conflict 409\nservice S {\n  // @pattern GET /a\n  // @error x 400\n  rpc Get(M) returns (M);\n}",
+			[]string{"func init() {\n\tif err := vrpc.RegisterHandler[M, M](\"S.Get\", \"GET /a\", vrpc.WithErrorCode(\"x\", 400), vrpc.WithErrorCode(\"conflict\", 409)); err != nil {\n\t\tpanic(err)"},
+			"RegisterS",
+		},
+		"explicit": {
+			"// @register explicit\nservice s_t {\n  rpc get_a(M) returns (M);\n}",
+			[]string{"func RegisterST() error {\n\tif err := vrpc.RegisterHandler[M, M](\"s_t.get_a\", \"\"); err != nil {\n\t\treturn err"},
+			"panic(err)",
+		},
+		"no methods": {"// @register explicit\nservice S {}", nil, "RegisterS"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, code := generate(t, write(t, "a.proto", "syntax = \"proto3\"; option go_package = \"gen/a\"; message M {}\n"+tt.service))
+			for _, want := range tt.want {
+				if !strings.Contains(code, want) {
+					t.Errorf("generated code does not contain %s\n%s", want, code)
+				}
+			}
+			if strings.Contains(code, tt.not) {
+				t.Errorf("generated code contains %s\n%s", tt.not, code)
+			}
+			// vRPC finds the services itself.
+			if strings.Contains(code, "vedio.") {
+				t.Errorf("generated code uses vedio\n%s", code)
+			}
+		})
+	}
+}
+
+func TestParse_InvalidServiceComments(t *testing.T) {
+	for _, comment := range []string{
+		"@error conflict", "@error conflict 409 x", "@error conflict many", "@error conflict 200", "@error conflict 600",
+		"@error a 400\n  // @error a 404", "@register later",
+	} {
+		content := "syntax = \"proto3\"; option go_package = \"gen/a\"; message M {}\n"
+		if _, err := Parse(write(t, "service.proto", content+"// "+comment+"\nservice S { rpc Get(M) returns (M); }")); err == nil {
+			t.Errorf("%q for a service: expected an error", comment)
+		}
+		if strings.HasPrefix(comment, "@register") {
+			continue
+		}
+		if _, err := Parse(write(t, "method.proto", content+"service S {\n  // "+comment+"\n  rpc Get(M) returns (M);\n}")); err == nil {
+			t.Errorf("%q for a method: expected an error", comment)
+		}
+	}
+}
+
+func TestCompile_Plugins(t *testing.T) {
+	const header = "syntax = \"proto3\"; option go_package = \"gen/a\"; message M {}\n"
+	for name, tt := range map[string]struct {
+		service string
+		plugins []string
+		want    bool
+	}{
+		"plugins":     {"service S { rpc Get(M) returns (M); }", []string{"a.so", "b.so"}, true},
+		"no plugins":  {"service S { rpc Get(M) returns (M); }", nil, false},
+		"no services": {"", []string{"a.so"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ast, err := Parse(write(t, "a.proto", header+tt.service))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Files[0].Plugins = tt.plugins
+			out, err := Compile(ast.Files[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatted, err := format.Source(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := string(formatted)
+			load := strings.Index(code, "plugin.Open(")
+			if (load != -1) != tt.want {
+				t.Fatalf("unexpected code\n%s", code)
+			}
+			// The init functions of a file run in this order.
+			if tt.want && (load > strings.Index(code, "vrpc.RegisterHandler[") || !strings.Contains(code, `[]string{"a.so", "b.so"}`)) {
+				t.Errorf("the plugins are not loaded first\n%s", code)
+			}
+		})
 	}
 }

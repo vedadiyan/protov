@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -49,6 +50,8 @@ var (
 	_mainTemplate string
 	//go:embed templates/message.go.tmpl
 	_messageTemplate string
+	//go:embed templates/plugins.go.tmpl
+	_pluginsTemplate string
 	//go:embed templates/vrpc.go.tmpl
 	_serviceTemplate string
 	//go:embed templates/service.imports.go.tmpl
@@ -154,6 +157,8 @@ type (
 	Service struct {
 		// Name is the name of the service.
 		Name string
+		// GoName is the name in Go, which starts with an upper-case letter.
+		GoName string
 		// Options holds the custom options.
 		Options map[string]any
 		// Descriptor is the descriptor as JSON in base64.
@@ -165,6 +170,10 @@ type (
 		RpcOptions map[string]any
 		// CodeGeneration lists the templates given by @generate comments.
 		CodeGeneration []string
+		// Explicit is set by the comment "@register explicit". The generated code then has
+		// a function that registers the handlers, instead of doing it when the package is
+		// initialized.
+		Explicit bool
 		// File is the file with the service.
 		File *File
 	}
@@ -188,6 +197,17 @@ type (
 		ClientStreaming bool
 		// ServerStreaming is set if the server sends a stream.
 		ServerStreaming bool
+		// Errors lists the errors given by @error comments of the service and the
+		// method.
+		Errors []*RpcError
+	}
+
+	// RpcError is an error of a method, as used by the templates.
+	RpcError struct {
+		// Pattern identifies the error.
+		Pattern string
+		// Status is the status of the response.
+		Status int
 	}
 
 	// File is a protobuf file, as used by the templates.
@@ -208,6 +228,9 @@ type (
 		Imports map[string]*File
 		// Services lists the services.
 		Services []*Service
+		// Plugins lists the names of the shared objects with the implementations of the
+		// services. The generated code loads them before it registers the handlers.
+		Plugins []string
 		// Enums lists the enums, including those in messages.
 		Enums []*Enum
 		// Comments maps the paths of declarations to the comments in front of them.
@@ -226,6 +249,23 @@ type (
 	}
 )
 
+const (
+	// PluginDirectory is the directory of the plugins, next to the program.
+	PluginDirectory = "lib"
+
+	// errorComment is the comment that sets the status of an error.
+	errorComment = "@error"
+	// registerComment is the comment that sets how handlers are registered.
+	registerComment = "@register"
+	// registerExplicit is the only value of registerComment.
+	registerExplicit = "explicit"
+)
+
+// PluginDirectory returns the directory of the plugins for the templates.
+func (file *File) PluginDirectory() string {
+	return PluginDirectory
+}
+
 // Compile returns the generated code of a file. It is not formatted, and can
 // have unused imports.
 func Compile(file *File) ([]byte, error) {
@@ -240,6 +280,7 @@ func Compile(file *File) ([]byte, error) {
 		_isZeroTemplate,
 		_mainTemplate,
 		_messageTemplate,
+		_pluginsTemplate,
 		_serviceTemplate,
 		_serviceImportsTemplate,
 	}
@@ -751,6 +792,8 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 	methods := service.Methods()
 
 	codeGeneration := make([]string, 0)
+	var serviceErrors []*RpcError
+	var explicit bool
 	if value, ok := file.Comments[fmt.Sprintf(".service[%d]", serviceIndex)]; ok {
 		comments := ExpandComments(value)
 		for _, comment := range comments {
@@ -759,7 +802,19 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 				{
 					codeGeneration = append(codeGeneration, comment[1])
 				}
+			case registerComment:
+				{
+					if comment[1] != registerExplicit {
+						return nil, fmt.Errorf("%s %s: expected %s", registerComment, comment[1], registerExplicit)
+					}
+					explicit = true
+				}
 			}
+		}
+
+		var err error
+		if serviceErrors, err = getRpcErrors(comments); err != nil {
+			return nil, err
 		}
 	}
 
@@ -767,9 +822,11 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 
 	out := &Service{
 		Name:           string(service.Name()),
+		GoName:         toGoName(string(service.Name())),
 		Rpcs:           make([]*Rpc, 0, l),
 		Options:        make(map[string]any),
 		CodeGeneration: codeGeneration,
+		Explicit:       explicit,
 		File:           file,
 	}
 
@@ -804,6 +861,7 @@ func (file *File) GetService(serviceIndex int, service protoreflect.ServiceDescr
 		if err != nil {
 			return nil, fmt.Errorf("failed to get field %s: %w", methodDescriptor.Name(), err)
 		}
+		rpc.Errors = mergeRpcErrors(serviceErrors, rpc.Errors)
 		out.Rpcs = append(out.Rpcs, rpc)
 	}
 
@@ -840,7 +898,14 @@ func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceNam
 	if value, ok := file.Comments[fmt.Sprintf(".service[%d].method[%d]", serviceIndex, rpcIndex)]; ok {
 		comments := ExpandComments(value)
 		for _, comment := range comments {
-			options[comment[0]] = comment[1]
+			if comment[0] != errorComment {
+				options[comment[0]] = comment[1]
+			}
+		}
+
+		var err error
+		if out.Errors, err = getRpcErrors(comments); err != nil {
+			return nil, err
 		}
 	}
 
@@ -866,6 +931,50 @@ func (file *File) GetRpc(serviceIndex int, rpcIndex int, path string, serviceNam
 }
 
 // Helper functions
+
+// getRpcErrors returns the errors in the @error comments, each of which consists
+// of a pattern and a status.
+func getRpcErrors(comments [][2]string) ([]*RpcError, error) {
+	var out []*RpcError
+	for _, comment := range comments {
+		if comment[0] != errorComment {
+			continue
+		}
+
+		segments := strings.Fields(comment[1])
+		if len(segments) != 2 {
+			return nil, fmt.Errorf("%s %s: expected a pattern and a status, such as not_found 404", errorComment, comment[1])
+		}
+		status, err := strconv.Atoi(segments[1])
+		if err != nil || status < 400 || status > 599 {
+			return nil, fmt.Errorf("%s %s: the status must be from 400 to 599", errorComment, comment[1])
+		}
+		if hasRpcError(out, segments[0]) {
+			return nil, fmt.Errorf("%s %s: the pattern is used twice", errorComment, comment[1])
+		}
+		out = append(out, &RpcError{Pattern: segments[0], Status: status})
+	}
+	return out, nil
+}
+
+// mergeRpcErrors returns the errors of a method, followed by those of its
+// service that the method does not replace.
+func mergeRpcErrors(serviceErrors []*RpcError, rpcErrors []*RpcError) []*RpcError {
+	out := rpcErrors
+	for _, value := range serviceErrors {
+		if !hasRpcError(rpcErrors, value.Pattern) {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// hasRpcError returns whether there is an error with the given pattern.
+func hasRpcError(errors []*RpcError, pattern string) bool {
+	return slices.ContainsFunc(errors, func(value *RpcError) bool {
+		return value.Pattern == pattern
+	})
+}
 
 // ConcatOptions adds the options in src to dest, with the names of their types
 // in place of the values.

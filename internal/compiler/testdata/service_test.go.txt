@@ -1,0 +1,112 @@
+package generated
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	nethttp "net/http"
+	"strings"
+	"testing"
+	"time"
+
+	common "gen/my-common"
+	"gen/service"
+
+	"github.com/vedadiyan/vapor/http"
+	"github.com/vedadiyan/vedio"
+	"github.com/vedadiyan/vrpc"
+)
+
+func create(_ context.Context, in *service.Plan) (*service.Plan, error) {
+	switch in.Name {
+	case "used":
+		return nil, vrpc.NewError("conflict", "used already")
+	case "visitor":
+		return nil, vrpc.NewError("unauthorized", "sign in")
+	case "broken":
+		return nil, errors.New("secret detail")
+	}
+	return &service.Plan{Id: "1", Name: in.Name, Price: in.Price}, nil
+}
+
+func retrieve(_ context.Context, in *service.Plan) (*service.Plan, error) {
+	if in.Id != "1" {
+		return nil, vrpc.NewError("not_found", "no plan")
+	}
+	return &service.Plan{Id: in.Id, Price: 1}, nil
+}
+
+func share(_ context.Context, in *common.Shared) (*common.Shared, error) { return in, nil }
+
+// register puts a function into the vedio container.
+func register[T any](t *testing.T, name string, fn T) {
+	t.Helper()
+	if err := vedio.RegisterAnnonymous[T](vedio.WithName(name), vedio.WithGenerator(func() (T, error) { return fn, nil })); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestService(t *testing.T) {
+	if err := service.RegisterMissing(); !errors.Is(err, vedio.ErrTypeNotFound) {
+		t.Errorf("without an implementation: got %v", err)
+	}
+	register(t, "Plans.Create", create)
+	register(t, "Plans.retrieve_one", retrieve)
+	register(t, "Plans.Share", share)
+	if err := service.RegisterPlans(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.RegisterPlans(); err == nil {
+		t.Error("registered twice: expected an error")
+	}
+
+	server := http.New()
+	if err := vrpc.Bind(server); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	listener.Close()
+	go server.Listen(addr)
+	defer server.Shutdown()
+
+	for _, tt := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{"POST", "/plans", `{"name":"a","price":5}`, 201, `{"id":"1","name":"a","price":5}`},
+		// The method replaces the status of the service.
+		{"POST", "/plans", `{"name":"used"}`, 409, "used already"},
+		{"POST", "/plans", `{"name":"visitor"}`, 401, "sign in"},
+		{"POST", "/plans", `{"name":"broken"}`, 500, "internal error"},
+		{"POST", "/plans/retrieve", `{"id":"1"}`, 200, `{"id":"1","name":"","price":1}`},
+		{"POST", "/plans/retrieve", `{"id":"2"}`, 404, "no plan"},
+		{"POST", "/shared", `{"s":"x"}`, 200, `"s":"x"`},
+	} {
+		var res *nethttp.Response
+		for range 100 {
+			req, err := nethttp.NewRequest(tt.method, "http://"+addr+tt.path, strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if res, err = nethttp.DefaultClient.Do(req); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if res == nil {
+			t.Fatal("the server does not answer")
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != tt.status || !strings.Contains(string(body), tt.want) {
+			t.Errorf("%s %s %s: got %d %s, %v, want %d %s", tt.method, tt.path, tt.body, res.StatusCode, body, err, tt.status, tt.want)
+		}
+	}
+}

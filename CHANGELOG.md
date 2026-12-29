@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Plugins: `plugins` in `mod.yml` lists shared objects with the implementations of services. They are copied to the directory `lib` next to the program. The generated code loads them, and then registers the handlers.
+- `@error` sets the status of an error, for a method or for all methods of a service. Without it, every error is answered with status 500.
+- `@register explicit` generates a function that registers the handlers of a service, instead of an `init` function. The implementation can then use the generated types.
+
 ## 1.3.0 - 2026-12-28
 
 ### Changed

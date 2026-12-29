@@ -17,8 +17,10 @@
 
 ## Generated code
 
-Every message has the methods that the static codec of [Protolizer](https://github.com/vedadiyan/protolizer) needs: `Init`, `Type`, `Encode`, `Decode` and `IsZero`. Services are registered with [vRPC](https://github.com/vedadiyan/vrpc) when the program starts.
+Every message has the methods that the static codec of [Protolizer](https://github.com/vedadiyan/protolizer) needs: `Init`, `Type`, `Encode`, `Decode` and `IsZero`. Services are registered with [vRPC](https://github.com/vedadiyan/vrpc) by an `init` function, or by a function that the program calls.
 
 ## Building a module
 
 `protov module build` compiles the files of a module, and the packages they import into the directory `autogen`. It then runs the templates for the main package and builds the binary.
+
+If the module has plugins, the generated packages with services load them in an `init` function, in front of the one that registers the handlers.
