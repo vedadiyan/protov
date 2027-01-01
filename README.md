@@ -4,14 +4,19 @@ Protov generates Go code from protobuf files, for use with [Protolizer](https://
 
 ## Installation
 
-Protov needs Go and `goimports`:
+Download the program for Linux, macOS or Windows from the [releases](https://github.com/vedadiyan/protov/releases). Protov needs Go and `goimports`:
 
     go install golang.org/x/tools/cmd/goimports@latest
+
+To build it yourself:
+
     git clone https://github.com/vedadiyan/protov
     cd protov
     go build -o protov ./cmd
 
-On Windows, use `-o protov.exe`. `protov install` then copies the program to the directory `protov` in your home directory, adds it to the search path, and downloads the include files of `protoc`.
+On Windows, use `-o protov.exe`.
+
+`protov install` copies the program to the directory `protov` in your home directory, adds it to the search path, and downloads the include files of `protoc`.
 
 ## Example
 

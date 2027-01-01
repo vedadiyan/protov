@@ -440,3 +440,13 @@ func TestCompile_Plugins(t *testing.T) {
 		})
 	}
 }
+
+func TestVersion(t *testing.T) {
+	defer func(before string) { version = before }(version)
+	for in, want := range map[string]string{"v1.2.3": "v1.2.3", "": new(File).Version()} {
+		version = in
+		if _, code := generate(t, "testdata/common.proto"); !strings.Contains(code, "protov        "+want+"\n") {
+			t.Errorf("%q: generated code does not contain %s\n%s", in, want, code)
+		}
+	}
+}

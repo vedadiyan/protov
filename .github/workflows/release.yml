@@ -52,10 +52,10 @@ jobs:
             dir="$(mktemp -d)"
             cp LICENSE "$dir"
             if [ "$os" = windows ]; then
-              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$dir/protov.exe" ./cmd
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/vedadiyan/protov/internal/compiler.version=$VERSION" -o "$dir/protov.exe" ./cmd
               (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/protov_${os}_$arch.zip" protov.exe LICENSE)
             else
-              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$dir/protov" ./cmd
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X github.com/vedadiyan/protov/internal/compiler.version=$VERSION" -o "$dir/protov" ./cmd
               tar -C "$dir" -czf "dist/protov_${os}_$arch.tar.gz" protov LICENSE
             fi
           done

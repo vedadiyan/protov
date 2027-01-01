@@ -151,6 +151,7 @@ func TestModuleBuild_Plugins(t *testing.T) {
     protos: [plans.proto]
     dependencies: [` + strings.ReplaceAll(strings.TrimSpace(planRequires), "\n", ", ") + `]
     mainTemplate: [` + mainTemplate + `, ` + requestTemplate + `]
+    buildFlags: ["-ldflags=-s -w"]
     plugins: [plugin/plans.so]
 `
 	write(t, options.ConfigFilename, config)

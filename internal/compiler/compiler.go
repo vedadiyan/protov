@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -250,6 +251,9 @@ type (
 )
 
 const (
+	// modulePath is the path of the Go module of Protov.
+	modulePath = "github.com/vedadiyan/protov"
+
 	// PluginDirectory is the directory of the plugins, next to the program.
 	PluginDirectory = "lib"
 
@@ -260,6 +264,21 @@ const (
 	// registerExplicit is the only value of registerComment.
 	registerExplicit = "explicit"
 )
+
+// version is the version of a release. The build sets it.
+var version string
+
+// Version returns the version of Protov for the templates: the one of the release, or
+// the one that Go knows.
+func (file *File) Version() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path == modulePath && info.Main.Version != "" {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
 
 // PluginDirectory returns the directory of the plugins for the templates.
 func (file *File) PluginDirectory() string {

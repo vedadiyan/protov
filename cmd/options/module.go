@@ -647,8 +647,8 @@ func buildBinary(module ModuleConfig) error {
 			return err
 		}
 	}
-	buildArgs = append(buildArgs, "./cmd/")
 	buildArgs = append(buildArgs, module.BuildFlags...)
+	buildArgs = append(buildArgs, "./cmd/")
 
 	if err := setEnvironment(module.Environment); err != nil {
 		return err
