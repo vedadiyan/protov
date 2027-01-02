@@ -126,7 +126,7 @@ Register the methods with vedio first, then the handlers, and then call `vrpc.Bi
         users.RegisterUsers(),
     )
 
-**With a plugin,** the generated code loads a shared object, which puts the services into vedio. See [Plugins](#plugins).
+**With a plugin,** the generated main program loads a shared object, which puts the services into vedio, and then registers the handlers. See [Plugins](#plugins).
 
 ## Plugins
 
@@ -141,11 +141,12 @@ List the shared objects in `mod.yml`:
         dependencies:
           - github.com/vedadiyan/protolizer v1.3.0
           - github.com/vedadiyan/vedio v1.1.0
-          - github.com/vedadiyan/vrpc v1.0.0
-        mainTemplate: [/path/to/main.go.tmpl]
+          - github.com/vedadiyan/vrpc v1.1.0
         plugins: [users.so]
 
-A plugin is a `main` package that puts the services into vedio in its `init` function. It can have its own types, because vRPC maps them by the names of their fields:
+A plugin is a `main` package whose `init` function puts the services into vedio:
+
+    package main
 
     func init() {
         err := vedio.RegisterAnnonymous[func(context.Context, GetUserInput) (*User, error)](
@@ -161,28 +162,27 @@ A plugin is a `main` package that puts the services into vedio in its `init` fun
 
     func main() {}
 
+Plugins can have their own types, as vRPC maps them by the names of their fields.
+
 Build it with:
 
     go build -buildmode=plugin -trimpath -o users.so .
 
-The generated package of the service loads the plugins from the directory `lib` next to the program, which runs their `init` functions. Then it registers the handlers:
+`protov module build` copies the plugins to the directory `lib` next to the program. With `--source` it does the same for those that exist. The program then does this:
 
-    func init() {
-        // ...
-        for _, name := range []string{"users.so"} {
-            if _, err := plugin.Open(filepath.Join(filepath.Dir(executable), "lib", name)); err != nil {
-                panic(fmt.Errorf("cannot load plugin %q: %w", name, err))
-            }
-        }
-    }
+1. It opens every plugin. Go then runs its `init` functions.
+2. It registers the handlers of the services.
+3. It starts the server, with request IDs, traces, logs and metrics.
 
-    func init() {
-        if err := vrpc.RegisterHandler[GetUserRequest, User]("Users.Get", "POST /users/get"); err != nil {
-            panic(err)
-        }
-    }
+**No template is needed.** These environment variables configure the program:
 
-The main template must import this package. `protov module build` copies the plugins to `lib`. With `--source` it does the same for those that exist. The program panics if a plugin is missing or does not fit, or if it does not provide a service.
+| Variable | Meaning |
+|---|---|
+| `NATS_URL` | The address of NATS. If it is set, the API is served over NATS, with the name of the module as the queue group |
+| `HTTP_ADDR` | The address for HTTP, if `NATS_URL` is not set. The default is `:8080` |
+| `ADMIN_ADDR` | The address of `/livez`, `/readyz` and `/metrics`. The default is `:8081` |
+
+With `mainTemplate`, the templates are used for the main program. It must then open the plugins, and call the generated function `Register<service>` of every service, as with `@register explicit`. The program stops with a message if a plugin is missing or does not fit, or if it does not provide a service.
 
 Go has strict rules for plugins:
 
@@ -200,7 +200,7 @@ Go has strict rules for plugins:
 - Messages in Google's packages, such as `Timestamp`, have no generated code for Protolizer. `protov module build` generates it, but `protov compile` does not.
 - `protov install` does not extract the include files on Linux and macOS. They are not needed for the files that come with protobuf.
 - Methods with streams are generated, but vRPC rejects them.
-- Only code of `protov module build` loads plugins. With `protov compile`, use `@register explicit` and call `plugin.Open` first.
+- Only code of `protov module build` loads plugins. With `protov compile`, use `@register explicit` and open them first.
 
 ## Documentation
 

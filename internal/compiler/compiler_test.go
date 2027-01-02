@@ -403,44 +403,6 @@ func TestParse_InvalidServiceComments(t *testing.T) {
 	}
 }
 
-func TestCompile_Plugins(t *testing.T) {
-	const header = "syntax = \"proto3\"; option go_package = \"gen/a\"; message M {}\n"
-	for name, tt := range map[string]struct {
-		service string
-		plugins []string
-		want    bool
-	}{
-		"plugins":     {"service S { rpc Get(M) returns (M); }", []string{"a.so", "b.so"}, true},
-		"no plugins":  {"service S { rpc Get(M) returns (M); }", nil, false},
-		"no services": {"", []string{"a.so"}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			ast, err := Parse(write(t, "a.proto", header+tt.service))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ast.Files[0].Plugins = tt.plugins
-			out, err := Compile(ast.Files[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			formatted, err := format.Source(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			code := string(formatted)
-			load := strings.Index(code, "plugin.Open(")
-			if (load != -1) != tt.want {
-				t.Fatalf("unexpected code\n%s", code)
-			}
-			// The init functions of a file run in this order.
-			if tt.want && (load > strings.Index(code, "vrpc.RegisterHandler[") || !strings.Contains(code, `[]string{"a.so", "b.so"}`)) {
-				t.Errorf("the plugins are not loaded first\n%s", code)
-			}
-		})
-	}
-}
-
 func TestVersion(t *testing.T) {
 	defer func(before string) { version = before }(version)
 	for in, want := range map[string]string{"v1.2.3": "v1.2.3", "": new(File).Version()} {

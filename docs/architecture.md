@@ -23,4 +23,4 @@ Every message has the methods that the static codec of [Protolizer](https://gith
 
 `protov module build` compiles the files of a module, and the packages they import into the directory `autogen`. It then runs the templates for the main package and builds the binary.
 
-If the module has plugins, the generated packages with services load them in an `init` function, in front of the one that registers the handlers.
+If the module has plugins, the generated main program opens them, which runs their `init` functions, registers the handlers, and starts the server.

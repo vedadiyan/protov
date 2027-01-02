@@ -78,16 +78,17 @@ type (
 		Dependencies []string `yaml:"dependencies"`
 		// Replacements lists replaced Go modules, each as "old => new".
 		Replacements []string `yaml:"replacements"`
-		// MainTemplate lists the templates for the main package.
+		// MainTemplate lists the templates for the main package. A module with plugins
+		// does not need any: its program is then generated.
 		MainTemplate []string `yaml:"mainTemplate"`
 		// BuildFlags lists further arguments for go build.
 		BuildFlags []string `yaml:"buildFlags"`
 		// Environment holds environment variables for the build.
 		Environment map[string]string `yaml:"environment"`
 		// Plugins lists the shared objects with the implementations of the services.
-		// They are copied to the directory lib next to the binary. The generated code
-		// loads them, and their init functions put the services into the vedio container.
-		// After that it registers the handlers.
+		// They are copied to the directory lib next to the binary. The main program opens
+		// them, and their init functions put the services into the vedio container. Then it
+		// registers the handlers and starts the server.
 		Plugins []string `yaml:"plugins,omitempty"`
 		// Tests lists tests. It is not used yet.
 		Tests []string `yaml:"tests"`
@@ -572,7 +573,10 @@ func compileProtoFiles(module ModuleConfig) ([]*compiler.File, error) {
 		}
 
 		ast, err := CompileFile(protoPath, module.Mod, module.Destination, func(file *compiler.File) {
-			file.Plugins = module.pluginNames()
+			// The main program registers the handlers after it has loaded the plugins.
+			for _, service := range file.Services {
+				service.Explicit = service.Explicit || len(module.Plugins) != 0
+			}
 			for key, value := range file.Imports {
 				if !strings.HasPrefix(key, module.Mod) {
 					delete(file.Imports, key)
@@ -608,13 +612,17 @@ func processCodeGeneration(ast *compiler.AST, destination string) error {
 
 // generateMainFiles runs the templates for the main package of a module.
 func generateMainFiles(module ModuleConfig, files []*compiler.File) error {
-	if len(module.MainTemplate) == 0 {
+	if len(module.MainTemplate) == 0 && len(module.Plugins) == 0 {
 		return nil
 	}
 
 	cmdDir := filepath.Join(module.Destination, "cmd")
 	if err := EnsureDirectory(cmdDir, 0755); err != nil {
 		return err
+	}
+
+	if len(module.MainTemplate) == 0 {
+		return generatePluginMain(module, files)
 	}
 
 	for _, templatePath := range module.MainTemplate {

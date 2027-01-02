@@ -51,8 +51,8 @@ var (
 	_mainTemplate string
 	//go:embed templates/message.go.tmpl
 	_messageTemplate string
-	//go:embed templates/plugins.go.tmpl
-	_pluginsTemplate string
+	//go:embed templates/pluginmain.go.tmpl
+	_pluginMainTemplate string
 	//go:embed templates/vrpc.go.tmpl
 	_serviceTemplate string
 	//go:embed templates/service.imports.go.tmpl
@@ -203,6 +203,17 @@ type (
 		Errors []*RpcError
 	}
 
+	// Package is a generated package, as used by the main program of a module with
+	// plugins.
+	Package struct {
+		// Alias is the name in the program, or an underscore if it has no services.
+		Alias string
+		// Path is the import path.
+		Path string
+		// Services lists the Go names of the services with methods.
+		Services []string
+	}
+
 	// RpcError is an error of a method, as used by the templates.
 	RpcError struct {
 		// Pattern identifies the error.
@@ -229,9 +240,6 @@ type (
 		Imports map[string]*File
 		// Services lists the services.
 		Services []*Service
-		// Plugins lists the names of the shared objects with the implementations of the
-		// services. The generated code loads them before it registers the handlers.
-		Plugins []string
 		// Enums lists the enums, including those in messages.
 		Enums []*Enum
 		// Comments maps the paths of declarations to the comments in front of them.
@@ -280,9 +288,21 @@ func (file *File) Version() string {
 	return "(devel)"
 }
 
-// PluginDirectory returns the directory of the plugins for the templates.
-func (file *File) PluginDirectory() string {
-	return PluginDirectory
+// CompilePluginMain returns the main program of a module with plugins. It gets the name
+// of the module, the names of the plugins and the generated packages.
+func CompilePluginMain(name string, names []string, packages []*Package) ([]byte, error) {
+	tmpl, err := template.New("PluginMain").Parse(_pluginMainTemplate)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	err = tmpl.ExecuteTemplate(&out, "PluginMain", struct {
+		Directory string
+		Name      string
+		Names     []string
+		Packages  []*Package
+	}{PluginDirectory, name, names, packages})
+	return out.Bytes(), err
 }
 
 // Compile returns the generated code of a file. It is not formatted, and can
@@ -299,7 +319,6 @@ func Compile(file *File) ([]byte, error) {
 		_isZeroTemplate,
 		_mainTemplate,
 		_messageTemplate,
-		_pluginsTemplate,
 		_serviceTemplate,
 		_serviceImportsTemplate,
 	}

@@ -2,12 +2,17 @@ package options_test
 
 import (
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vedadiyan/protov/cmd/options"
 )
@@ -30,13 +35,16 @@ service Nothing {}`
 import (
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"plugin"
 	"strings"
 
 	"github.com/vedadiyan/vapor"
 	"github.com/vedadiyan/vedio"
 	"github.com/vedadiyan/vrpc"
 	{{range .}}
-	_ "example.com/app/{{.FilePath}}"
+	"example.com/app/{{.FilePath}}"
 	{{end}}
 )
 
@@ -50,6 +58,16 @@ func (r request) Content() io.ReadCloser {
 }
 
 func main() {
+	executable, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	if _, err := plugin.Open(filepath.Join(filepath.Dir(executable), "lib", "plans.so")); err != nil {
+		panic(err)
+	}
+	if err := plans.RegisterPlans(); err != nil {
+		panic(err)
+	}
 	handler, err := vedio.Resolve[vrpc.HandlerFunc](vedio.WithName("plans.get"))
 	if err != nil {
 		panic(err)
@@ -108,13 +126,13 @@ func main() {}
 `
 
 	// planRequires lists the modules that the program and the plugin share.
-	planRequires = "github.com/vedadiyan/protolizer v1.3.0\ngithub.com/vedadiyan/vapor v1.1.0\ngithub.com/vedadiyan/vedio v1.1.0\ngithub.com/vedadiyan/vrpc v1.0.0\n"
+	planRequires = "github.com/vedadiyan/protolizer v1.3.0\ngithub.com/vedadiyan/vapor v1.1.0\ngithub.com/vedadiyan/vedio v1.1.0\ngithub.com/vedadiyan/vrpc v1.1.0\n"
 )
 
-// buildPlugin builds planPlugin.
-func buildPlugin(t *testing.T, dir string) string {
+// buildPlugin builds a plugin with the given code.
+func buildPlugin(t *testing.T, dir string, code string) string {
 	t.Helper()
-	write(t, filepath.Join(dir, "main.go"), planPlugin)
+	write(t, filepath.Join(dir, "main.go"), code)
 	write(t, filepath.Join(dir, "go.mod"), "module example.com/plugin\n\ngo 1.27.0\n\nrequire (\n"+planRequires+")\n")
 	for _, args := range [][]string{{"mod", "tidy"}, {"build", "-buildmode=plugin", "-trimpath", "-o", "plans.so", "."}} {
 		if err := options.Exec("go", dir, args...); err != nil {
@@ -124,8 +142,7 @@ func buildPlugin(t *testing.T, dir string) string {
 	return filepath.Join(dir, "plans.so")
 }
 
-// The plugin registers the service in the vedio container of the program, before
-// the handler is registered.
+// A main template loads the plugin and registers the handlers itself.
 func TestModuleBuild_Plugins(t *testing.T) {
 	if testing.Short() {
 		t.Skip("may download modules")
@@ -139,7 +156,7 @@ func TestModuleBuild_Plugins(t *testing.T) {
 	t.Setenv("CGO_ENABLED", "1")
 	dir := t.TempDir()
 	useDirectory(t, dir)
-	buildPlugin(t, "plugin")
+	buildPlugin(t, "plugin", planPlugin)
 	write(t, "plans.proto", planProto)
 	mainTemplate := write(t, filepath.Join(dir, "main.go.tmpl"), planMain)
 	requestTemplate := write(t, filepath.Join(dir, "request.go.tmpl"), planRequest)
@@ -196,6 +213,146 @@ func TestModuleBuild_Plugins(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("out", "lib")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("no plugins: got %v", err)
+	}
+}
+
+// twoServices adds a second service to planProto.
+const twoServices = planProto + `
+service Others {
+  // @pattern POST /other/get
+  rpc Get(Plan) returns (Plan);
+}`
+
+// otherProto has the second service in a package of its own.
+const otherProto = `syntax = "proto3";
+option go_package = "other";
+message Other { string id = 1; string name = 2; }
+service Others {
+  // @pattern POST /other/get
+  rpc Get(Other) returns (Other);
+}`
+
+// A module with plugins needs no template for its main program.
+func TestModuleBuild_PluginsWithoutTemplate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("may download modules")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Go does not support plugins on Windows")
+	}
+	need(t, "goimports", "go", "gcc")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("CGO_ENABLED", "1")
+	t.Setenv("NATS_URL", "")
+
+	withOther := strings.Replace(planPlugin, "func init() {\n", "func init() {\n	register(\"Plans.Get\")\n	register(\"Others.Get\")\n}\n\nfunc register(name string) {\n", 1)
+	withOther = strings.Replace(withOther, `vedio.WithName("Plans.Get")`, "vedio.WithName(name)", 1)
+	both := []string{"/plans/get", "/other/get"}
+	for name, tt := range map[string]struct {
+		protos []string
+		plugin string
+		paths  []string
+	}{
+		"path in the module": {[]string{strings.Replace(planProto, `"plans"`, `"example.com/app/api"`, 1)}, planPlugin, both[:1]},
+		"two services":       {[]string{twoServices}, withOther, both},
+		"two packages":       {[]string{planProto, otherProto}, withOther, both},
+		"two files":          {[]string{planProto, strings.Replace(otherProto, `"other"`, `"plans"`, 1)}, withOther, both},
+		"no services":        {[]string{planProto, `syntax = "proto3"; option go_package = "none"; message None {}`}, planPlugin, both[:1]},
+		"no implementation":  {[]string{planProto}, "package main\n\nfunc main() {}\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			useDirectory(t, dir)
+			buildPlugin(t, "plugin", tt.plugin)
+			names := make([]string, 0, len(tt.protos))
+			for i, proto := range tt.protos {
+				names = append(names, fmt.Sprintf("file%d.proto", i))
+				write(t, names[i], proto)
+			}
+			write(t, options.ConfigFilename, `modules:
+  - name: app
+    destination: out
+    mod: example.com/app
+    go: 1.27.0
+    protos: [`+strings.Join(names, ", ")+`]
+    dependencies: [`+strings.ReplaceAll(strings.TrimSpace(planRequires), "\n", ", ")+`]
+    plugins: [plugin/plans.so]
+`)
+			if err := (&options.ModuleBuild{}).Run(); err != nil {
+				t.Fatal(err)
+			}
+
+			address, admin := freeAddress(t), freeAddress(t)
+			t.Setenv("HTTP_ADDR", address)
+			t.Setenv("ADMIN_ADDR", admin)
+			var log strings.Builder
+			program := exec.Command(filepath.Join(dir, "out", "app"))
+			program.Stdout, program.Stderr = &log, &log
+			if err := program.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if tt.paths == nil {
+				if err := program.Wait(); err == nil || !strings.Contains(log.String(), "cannot resolve") {
+					t.Errorf("got %v, %s", err, log.String())
+				}
+				return
+			}
+			defer func() {
+				_ = program.Process.Signal(os.Interrupt)
+				if err := program.Wait(); err != nil {
+					t.Errorf("stop: %v, %s", err, log.String())
+				}
+			}()
+			for _, path := range tt.paths {
+				if got := request(t, "http://"+address+path); got != "200 {\"id\":\"1\",\"name\":\"Basic\"}" {
+					t.Errorf("%s: got %s", path, got)
+				}
+			}
+			if got := request(t, "http://"+admin+"/readyz"); !strings.HasPrefix(got, "200") {
+				t.Errorf("ready: got %s", got)
+			}
+		})
+	}
+}
+
+// freeAddress returns an address that nothing uses.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().String()
+}
+
+// request returns the status and the body of an answer. It waits for the server to start.
+func request(t *testing.T, url string) string {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		method, body := http.MethodPost, `{"id":"1"}`
+		if strings.HasSuffix(url, "/readyz") {
+			method, body = http.MethodGet, ""
+		}
+		in, err := http.NewRequest(method, url, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(in)
+		if err != nil {
+			if time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			continue
+		}
+		defer res.Body.Close()
+		out, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(res.StatusCode, " ", string(out))
 	}
 }
 

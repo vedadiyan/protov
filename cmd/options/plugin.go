@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/vedadiyan/protov/internal/compiler"
 )
@@ -45,6 +47,42 @@ func (mc *ModuleConfig) pluginNames() []string {
 	out := make([]string, 0, len(mc.Plugins))
 	for _, file := range mc.Plugins {
 		out = append(out, filepath.Base(file))
+	}
+	return out
+}
+
+// generatePluginMain writes the main program of a module with plugins and without a
+// template.
+func generatePluginMain(module ModuleConfig, files []*compiler.File) error {
+	code, err := compiler.CompilePluginMain(module.Name, module.pluginNames(), pluginPackages(module, files))
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(module.Destination, "cmd")
+	if err := WriteFile(filepath.Join(dir, "main.go"), code, 0644); err != nil {
+		return err
+	}
+	return Format(dir, "main.go")
+}
+
+// pluginPackages returns the packages of the files with their services.
+func pluginPackages(module ModuleConfig, files []*compiler.File) []*compiler.Package {
+	out := make([]*compiler.Package, 0, len(files))
+	for _, file := range files {
+		importPath := path.Join(module.Mod, strings.Replace(file.FilePath, module.Mod, "", 1))
+		i := slices.IndexFunc(out, func(p *compiler.Package) bool { return p.Path == importPath })
+		if i == -1 {
+			i = len(out)
+			out = append(out, &compiler.Package{Alias: "_", Path: importPath})
+		}
+		for _, service := range file.Services {
+			// There is nothing to register without methods.
+			if len(service.Rpcs) == 0 {
+				continue
+			}
+			out[i].Alias = fmt.Sprintf("api%d", i+1)
+			out[i].Services = append(out[i].Services, service.GoName)
+		}
 	}
 	return out
 }

@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Modules with plugins do not need `mainTemplate`. Without it, Protov generates a program that serves the API over NATS or HTTP.
+
 ### Changed
 
+- **Breaking:** the main program loads the plugins instead of the generated packages, so a main template must do it itself.
 - Tools such as `go build` can run for 5 minutes instead of 30 seconds.
 - Generated files contain the version of Protov that made them.
 
